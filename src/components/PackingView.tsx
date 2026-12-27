@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   BatteryWarning,
   Check,
+  ChevronDown,
   Cloud,
   Plug,
   Plus,
@@ -41,41 +42,15 @@ function bagLabel(bag: PackingItem['bag']): string {
   return 'Check-In';
 }
 
-function WarningIcon({ id }: { id: string }) {
-  if (id === 'powerbank') {
-    return (
-      <BatteryWarning
-        className="w-4 h-4 shrink-0 mt-0.5"
-        strokeWidth={2}
-        style={{ color: 'var(--accent-vermilion)' }}
-      />
-    );
-  }
-  if (id === 'plugs') {
-    return (
-      <Plug
-        className="w-4 h-4 shrink-0 mt-0.5"
-        strokeWidth={2}
-        style={{ color: 'var(--accent-amber)' }}
-      />
-    );
-  }
-  if (id === 'meds') {
-    return (
-      <ShieldAlert
-        className="w-4 h-4 shrink-0 mt-0.5"
-        strokeWidth={2}
-        style={{ color: 'var(--accent-vermilion)' }}
-      />
-    );
-  }
-  return (
-    <Wind
-      className="w-4 h-4 shrink-0 mt-0.5"
-      strokeWidth={2}
-      style={{ color: 'var(--accent-jr-blue)' }}
-    />
-  );
+function ReminderIcon({ id }: { id: string }) {
+  const isSafety = id === 'powerbank' || id === 'meds';
+  const style = isSafety ? { color: 'var(--accent-urgent)' } : undefined;
+  const cls = `w-4 h-4 shrink-0 mt-0.5 ${isSafety ? '' : 'text-[var(--text-muted)]'}`;
+
+  if (id === 'powerbank') return <BatteryWarning className={cls} style={style} strokeWidth={1.9} />;
+  if (id === 'plugs') return <Plug className={cls} strokeWidth={1.9} />;
+  if (id === 'meds') return <ShieldAlert className={cls} style={style} strokeWidth={1.9} />;
+  return <Wind className={cls} strokeWidth={1.9} />;
 }
 
 export function PackingView() {
@@ -99,6 +74,8 @@ export function PackingView() {
   const [unpackedOnly, setUnpackedOnly] = useState(false);
   const [essentialsOnly, setEssentialsOnly] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [addFormOpen, setAddFormOpen] = useState(false);
 
   // Quick-add custom item state
   const [newTitle, setNewTitle] = useState('');
@@ -157,11 +134,11 @@ export function PackingView() {
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-10">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
             Winter Packing Checklist
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
@@ -175,231 +152,259 @@ export function PackingView() {
             onClick={() => {
               if (!user) openAuthModal();
             }}
-            className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-2 cursor-pointer"
+            className="btn-ghost !text-xs"
           >
-            <Cloud
-              className="w-4 h-4 shrink-0"
-              strokeWidth={2}
-              style={{
-                color:
-                  syncStatus === 'synced'
-                    ? 'var(--accent-emerald)'
-                    : 'var(--text-muted)',
-              }}
-            />
-            <span>{user ? 'Cloud synced' : 'Saved locally · Sign in to sync'}</span>
+            <Cloud className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+            <span>
+              {user
+                ? syncStatus === 'syncing'
+                  ? 'Syncing…'
+                  : 'Cloud synced'
+                : 'Saved locally · Sign in to sync'}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={handleReset}
-            className={confirmReset ? 'btn-primary !text-xs !px-3.5' : 'btn-secondary !text-xs !px-3.5'}
+            className={
+              confirmReset
+                ? 'btn-primary !text-xs !px-3.5'
+                : 'btn-secondary !text-xs !px-3.5'
+            }
           >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>{confirmReset ? 'Confirm Reset List?' : 'Reset Defaults'}</span>
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.9} />
+            <span>{confirmReset ? 'Confirm Reset?' : 'Reset Defaults'}</span>
           </button>
         </div>
       </div>
 
-      {/* Hero Bento: Animated Progress Ring + Live Luggage Weight Estimator */}
+      {/* Hero Bento: Progress Ring + Live Luggage Weight Estimator */}
       <LuggageWeightCard
         items={packingItems}
         weightMode={weightMode}
         onChangeWeightMode={setWeightMode}
       />
 
-      {/* Explicit Japan Flight, Plug, Medication & Winter Warnings */}
-      <section aria-label="Critical Japan Packing Warnings" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {PACKING_WARNINGS.map((warn) => {
-          const isUrgent = warn.id === 'powerbank' || warn.id === 'meds';
-          const isCold = warn.id === 'awaji_cold';
-          return (
-            <div
-              key={warn.id}
-              className="rounded-2xl border p-4 flex items-start gap-2.5 min-w-0"
-              style={
-                isUrgent
-                  ? {
-                      backgroundColor: 'var(--accent-vermilion-soft)',
-                      borderColor: 'var(--accent-vermilion-border)',
-                    }
-                  : isCold
-                    ? {
-                        backgroundColor: 'var(--accent-jr-blue-soft)',
-                        borderColor: 'var(--accent-jr-blue-border)',
-                      }
-                    : {
-                        backgroundColor: 'var(--accent-amber-soft)',
-                        borderColor: 'var(--accent-amber-border)',
-                      }
-              }
-            >
-              <WarningIcon id={warn.id} />
-              <div className="min-w-0 space-y-1">
-                <h2 className="text-xs font-bold text-[var(--text-primary)] leading-snug">
-                  {warn.title}
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  {warn.detail}
-                </p>
-              </div>
+      {/* Consolidated Calm Neutral Japan Packing Reminders (Zero Colored Boxes) */}
+      <section aria-label="Japan Packing Reminders" className="surface-card p-5 sm:p-6 min-w-0">
+        <button
+          type="button"
+          onClick={() => setRemindersOpen((v) => !v)}
+          aria-expanded={remindersOpen}
+          className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <ShieldAlert
+              className="w-4 h-4 mt-0.5 shrink-0"
+              strokeWidth={1.9}
+              style={{ color: 'var(--accent-urgent)' }}
+            />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Japan Packing Reminders
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Power banks carry-on only · Type-A 100V plugs · Cold meds check · Awaji Island wind
+              </p>
             </div>
-          );
-        })}
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+              remindersOpen ? 'rotate-180' : ''
+            }`}
+            strokeWidth={2}
+          />
+        </button>
+
+        {remindersOpen && (
+          <ul className="mt-4 pt-3 border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {PACKING_WARNINGS.map((warn) => (
+              <li key={warn.id} className="py-3 first:pt-0 last:pb-0 flex items-start gap-3">
+                <ReminderIcon id={warn.id} />
+                <div className="min-w-0">
+                  <span className="text-sm font-medium text-[var(--text-primary)]">
+                    {warn.title}
+                  </span>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                    {warn.detail}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
-      {/* Main Checklist & Quick-Add Card */}
-      <section aria-label="Packing Items List" className="surface-card p-5 sm:p-6 space-y-5 min-w-0">
-        {/* Quick-Add Custom Item Form */}
-        <form onSubmit={handleAddItem} className="surface-subtle p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              Add Custom Item
+      {/* Main Checklist Card */}
+      <section aria-label="Packing Items List" className="surface-card p-6 sm:p-7 space-y-5 min-w-0">
+        {/* Header + Progressive Disclosure "+ Add item" */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+              Packing List
             </h2>
-            <span className="text-xs text-[var(--text-muted)]">
-              Optional weight updates your luggage limit live
-            </span>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Tap any item to pack it and recalculate your bag weight live.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-            <div className="md:col-span-4">
-              <label
-                htmlFor="pack-item-title"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-              >
-                Item Name
-              </label>
-              <input
-                id="pack-item-title"
-                type="text"
-                value={newTitle}
-                onChange={(e) => {
-                  setNewTitle(e.target.value);
-                  if (addError) setAddError(null);
-                }}
-                placeholder="e.g., Hand warmers (Kairo), Camera, Fleece"
-                className="input-field !bg-[var(--bg-surface)]"
-              />
-            </div>
+          <button
+            type="button"
+            onClick={() => setAddFormOpen((v) => !v)}
+            aria-expanded={addFormOpen}
+            className={addFormOpen ? 'btn-secondary !text-xs !px-3.5' : 'btn-primary !text-xs !px-3.5'}
+          >
+            <Plus
+              className={`w-4 h-4 transition-transform duration-150 ${
+                addFormOpen ? 'rotate-45' : ''
+              }`}
+              strokeWidth={2}
+            />
+            <span>{addFormOpen ? 'Close Form' : 'Add Item'}</span>
+          </button>
+        </div>
 
-            <div className="md:col-span-3">
-              <label
-                htmlFor="pack-item-category"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-              >
-                Category
-              </label>
-              <select
-                id="pack-item-category"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as PackingCategory)}
-                className="input-field !bg-[var(--bg-surface)] cursor-pointer"
-              >
-                {PACKING_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-2">
-              <label
-                htmlFor="pack-item-bag"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-              >
-                Bag
-              </label>
-              <select
-                id="pack-item-bag"
-                value={newBag}
-                onChange={(e) => setNewBag(e.target.value as PackingItem['bag'])}
-                className="input-field !bg-[var(--bg-surface)] cursor-pointer"
-              >
-                <option value="check-in">Check-In</option>
-                <option value="carry-on">Carry-On</option>
-                <option value="worn">Worn</option>
-              </select>
-            </div>
-
-            <div className="md:col-span-3">
-              <label
-                htmlFor="pack-item-weight"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-              >
-                Weight (grams)
-              </label>
-              <div className="flex items-center gap-1.5">
-                <input
-                  id="pack-item-weight"
-                  type="number"
-                  min="0"
-                  step="10"
-                  value={newWeightStr}
-                  onChange={(e) => setNewWeightStr(e.target.value)}
-                  className="input-field !bg-[var(--bg-surface)] font-mono-data tabular-nums"
-                />
-                <button
-                  type="submit"
-                  className={justAdded ? 'btn-emerald shrink-0' : 'btn-primary shrink-0'}
+        {/* Expandable Quick-Add Custom Item Form */}
+        {addFormOpen && (
+          <form onSubmit={handleAddItem} className="surface-subtle p-4 sm:p-5 space-y-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4">
+                <label
+                  htmlFor="pack-item-title"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
                 >
-                  {justAdded ? (
-                    <>
-                      <Check className="w-4 h-4" strokeWidth={2.4} />
-                      <span>Added</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="w-4 h-4" strokeWidth={2.2} />
-                      <span>Add</span>
-                    </>
-                  )}
-                </button>
+                  Item Name
+                </label>
+                <input
+                  id="pack-item-title"
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => {
+                    setNewTitle(e.target.value);
+                    if (addError) setAddError(null);
+                  }}
+                  placeholder="e.g., Hand warmers (Kairo), Camera"
+                  className="input-field !bg-[var(--bg-surface)]"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="pack-item-category"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Category
+                </label>
+                <select
+                  id="pack-item-category"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value as PackingCategory)}
+                  className="input-field !bg-[var(--bg-surface)] cursor-pointer"
+                >
+                  {PACKING_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="pack-item-bag"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Bag
+                </label>
+                <select
+                  id="pack-item-bag"
+                  value={newBag}
+                  onChange={(e) => setNewBag(e.target.value as PackingItem['bag'])}
+                  className="input-field !bg-[var(--bg-surface)] cursor-pointer"
+                >
+                  <option value="check-in">Check-In</option>
+                  <option value="carry-on">Carry-On</option>
+                  <option value="worn">Worn</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="pack-item-weight"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Weight (grams)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="pack-item-weight"
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={newWeightStr}
+                    onChange={(e) => setNewWeightStr(e.target.value)}
+                    className="input-field !bg-[var(--bg-surface)] font-mono-data tabular-nums"
+                  />
+                  <button type="submit" className="btn-primary shrink-0">
+                    {justAdded ? (
+                      <>
+                        <Check className="w-4 h-4" strokeWidth={2.2} />
+                        <span>Added</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4" strokeWidth={2} />
+                        <span>Add</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-[var(--text-muted)] mr-1">Quick weight:</span>
-              {QUICK_WEIGHTS_G.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setNewWeightStr(String(g))}
-                  className="min-h-[44px] px-3 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-mono-data text-[var(--text-secondary)] cursor-pointer transition-colors"
-                >
-                  {g >= 1000 ? `${g / 1000}kg` : `${g}g`}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-[var(--text-muted)] mr-1">Quick weight:</span>
+                {QUICK_WEIGHTS_G.map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setNewWeightStr(String(g))}
+                    className="min-h-[44px] px-3 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-mono-data text-[var(--text-secondary)] cursor-pointer transition-colors"
+                  >
+                    {g >= 1000 ? `${g / 1000}kg` : `${g}g`}
+                  </button>
+                ))}
+              </div>
+
+              <label className="min-h-[44px] inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={newEssential}
+                  onChange={(e) => setNewEssential(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--ink-solid-bg)] rounded"
+                />
+                <span>Mark as essential</span>
+              </label>
             </div>
 
-            <label className="min-h-[44px] inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)] cursor-pointer select-none px-1">
-              <input
-                type="checkbox"
-                checked={newEssential}
-                onChange={(e) => setNewEssential(e.target.checked)}
-                className="w-4 h-4 accent-[var(--btn-emerald-bg)] rounded"
-              />
-              <span>Mark as Essential</span>
-            </label>
-          </div>
+            {addError && (
+              <p
+                role="alert"
+                className="text-xs font-medium"
+                style={{ color: 'var(--accent-urgent)' }}
+              >
+                {addError}
+              </p>
+            )}
+          </form>
+        )}
 
-          {addError && (
-            <p
-              role="alert"
-              className="text-xs font-semibold"
-              style={{ color: 'var(--accent-vermilion)' }}
-            >
-              {addError}
-            </p>
-          )}
-        </form>
-
-        {/* Category Filter Tabs + Search + Quick Filters */}
+        {/* Calm Neutral Category Tabs + Search + Quick Filters */}
         <div className="space-y-3">
           <div
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
             role="tablist"
             aria-label="Filter packing list by category"
           >
@@ -417,23 +422,21 @@ export function PackingView() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSelectedCategory(cat)}
-                  className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="min-h-[44px] px-3.5 rounded-[10px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
                   style={
                     active
                       ? {
-                          backgroundColor: 'var(--accent-emerald-soft)',
-                          borderColor: 'var(--accent-emerald-border)',
-                          color: 'var(--accent-emerald)',
+                          backgroundColor: 'var(--bg-active)',
+                          color: 'var(--text-primary)',
                         }
                       : {
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-default)',
+                          backgroundColor: 'transparent',
                           color: 'var(--text-secondary)',
                         }
                   }
                 >
                   <span>{cat}</span>
-                  <span className="font-mono-data tabular-nums opacity-80">
+                  <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
                     {done}/{subset.length}
                   </span>
                 </button>
@@ -445,7 +448,7 @@ export function PackingView() {
             <div className="relative flex-1 min-w-0">
               <Search
                 className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={2}
+                strokeWidth={1.9}
               />
               <label htmlFor="packing-search" className="sr-only">
                 Search packing items
@@ -455,7 +458,7 @@ export function PackingView() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search items (e.g., Heattech, passport, power bank…)"
+                placeholder="Search items (Heattech, passport, power bank…)"
                 className="input-field !pl-9"
               />
             </div>
@@ -465,13 +468,13 @@ export function PackingView() {
                 type="button"
                 onClick={() => setUnpackedOnly((v) => !v)}
                 aria-pressed={unpackedOnly}
-                className="min-h-[44px] px-3 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-medium transition-colors cursor-pointer"
                 style={
                   unpackedOnly
                     ? {
-                        backgroundColor: 'var(--accent-emerald-soft)',
-                        borderColor: 'var(--accent-emerald-border)',
-                        color: 'var(--accent-emerald)',
+                        backgroundColor: 'var(--bg-active)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
                       }
                     : {
                         backgroundColor: 'var(--bg-surface)',
@@ -487,13 +490,13 @@ export function PackingView() {
                 type="button"
                 onClick={() => setEssentialsOnly((v) => !v)}
                 aria-pressed={essentialsOnly}
-                className="min-h-[44px] px-3 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
                 style={
                   essentialsOnly
                     ? {
-                        backgroundColor: 'var(--accent-amber-soft)',
-                        borderColor: 'var(--accent-amber-border)',
-                        color: 'var(--accent-amber)',
+                        backgroundColor: 'var(--bg-active)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
                       }
                     : {
                         backgroundColor: 'var(--bg-surface)',
@@ -502,7 +505,7 @@ export function PackingView() {
                       }
                 }
               >
-                <Star className="w-3.5 h-3.5" strokeWidth={2} />
+                <Star className="w-3.5 h-3.5" strokeWidth={1.9} />
                 <span>Essentials</span>
               </button>
             </div>
@@ -511,8 +514,8 @@ export function PackingView() {
 
         {/* Checklist Rows */}
         {filteredItems.length === 0 ? (
-          <div className="surface-subtle p-6 text-center space-y-2">
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
+          <div className="border-t border-[var(--border-subtle)] pt-6 pb-2 text-center space-y-1.5">
+            <p className="text-sm font-medium text-[var(--text-primary)]">
               No matching packing items
             </p>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -520,7 +523,7 @@ export function PackingView() {
             </p>
           </div>
         ) : (
-          <ul className="divide-y divide-[var(--border-subtle)]">
+          <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
             <AnimatePresence initial={false}>
               {filteredItems.map((item) => (
                 <motion.li
@@ -528,11 +531,10 @@ export function PackingView() {
                   layout={!prefersReduced}
                   initial={prefersReduced ? false : { opacity: 0, y: -4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -10 }}
+                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -8 }}
                   transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="py-2.5 flex items-center justify-between gap-2"
                 >
-                  {/* Primary Toggle Hit Target */}
                   <button
                     type="button"
                     onClick={() => togglePackingItem(item.id)}
@@ -544,9 +546,9 @@ export function PackingView() {
                       style={
                         item.isPacked
                           ? {
-                              backgroundColor: 'var(--btn-emerald-bg)',
-                              borderColor: 'var(--btn-emerald-bg)',
-                              color: '#ffffff',
+                              backgroundColor: 'var(--ink-solid-bg)',
+                              borderColor: 'var(--ink-solid-bg)',
+                              color: 'var(--ink-solid-fg)',
                             }
                           : {
                               backgroundColor: 'var(--bg-surface)',
@@ -555,51 +557,26 @@ export function PackingView() {
                       }
                       aria-hidden="true"
                     >
-                      {item.isPacked && <Check className="w-3.5 h-3.5" strokeWidth={2.6} />}
+                      {item.isPacked && <Check className="w-3.5 h-3.5" strokeWidth={2.5} />}
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span
-                          className={`text-sm font-semibold leading-snug ${
-                            item.isPacked
-                              ? 'line-through text-[var(--text-muted)]'
-                              : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {item.title}
-                        </span>
-                      </div>
+                      <span
+                        className={`text-sm font-medium leading-snug block ${
+                          item.isPacked
+                            ? 'line-through text-[var(--text-muted)]'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {item.title}
+                      </span>
 
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-                          {item.category}
-                        </span>
-                        <span
-                          className="text-[11px] font-medium px-2 py-0.5 rounded-md"
-                          style={
-                            item.bag === 'carry-on'
-                              ? {
-                                  backgroundColor: 'var(--accent-jr-blue-soft)',
-                                  color: 'var(--accent-jr-blue)',
-                                }
-                              : item.bag === 'worn'
-                                ? {
-                                    backgroundColor: 'var(--accent-emerald-soft)',
-                                    color: 'var(--accent-emerald)',
-                                  }
-                                : {
-                                    backgroundColor: 'var(--bg-subtle)',
-                                    color: 'var(--text-muted)',
-                                  }
-                          }
-                        >
-                          {bagLabel(item.bag)}
-                        </span>
-                        <span className="text-[11px] font-mono-data tabular-nums text-[var(--text-muted)]">
+                      <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                        {item.category} · {bagLabel(item.bag)} ·{' '}
+                        <span className="font-mono-data tabular-nums">
                           {formatItemWeight(item.weightG)}
                         </span>
-                      </div>
+                      </p>
 
                       {item.note && (
                         <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
@@ -609,8 +586,7 @@ export function PackingView() {
                     </div>
                   </button>
 
-                  {/* Secondary Actions: Essential + Delete */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => togglePackingEssential(item.id)}
@@ -621,16 +597,16 @@ export function PackingView() {
                           : `Mark ${item.title} as essential`
                       }
                       title={item.isEssential ? 'Essential item' : 'Mark as essential'}
-                      className="min-h-[44px] min-w-[44px] rounded-[10px] flex items-center justify-center transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      className="min-h-[44px] min-w-[44px] rounded-[8px] flex items-center justify-center transition-colors hover:bg-[var(--bg-subtle)] cursor-pointer"
                       style={{
                         color: item.isEssential
-                          ? 'var(--accent-amber)'
+                          ? 'var(--text-primary)'
                           : 'var(--text-muted)',
                       }}
                     >
                       <Star
                         className="w-4 h-4"
-                        strokeWidth={2}
+                        strokeWidth={1.9}
                         fill={item.isEssential ? 'currentColor' : 'none'}
                       />
                     </button>
@@ -639,9 +615,9 @@ export function PackingView() {
                       type="button"
                       onClick={() => deletePackingItem(item.id)}
                       aria-label={`Delete ${item.title} from packing list`}
-                      className="min-h-[44px] min-w-[44px] rounded-[10px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-vermilion)] hover:bg-[var(--accent-vermilion-soft)] transition-colors cursor-pointer"
+                      className="min-h-[44px] min-w-[44px] rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-urgent)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" strokeWidth={2} />
+                      <Trash2 className="w-4 h-4" strokeWidth={1.9} />
                     </button>
                   </div>
                 </motion.li>

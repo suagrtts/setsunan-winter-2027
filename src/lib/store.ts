@@ -677,10 +677,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
         setAuthNotice(
           isExpiredOrOtp
-            ? 'That email link expired or was pre-opened by an email security scanner (such as Outlook Safe Links). Sign in with your Email & Password below, or request a fresh Magic Link.'
+            ? 'That email link expired or was pre-opened by an email security scanner (such as Outlook Safe Links). Sign in below with your Email & Password.'
             : decodedDesc
-              ? `${decodedDesc}. Try signing in with Email & Password or request a new Magic Link.`
-              : 'That sign-in link could not be verified. Sign in with Email & Password or request a new Magic Link.'
+              ? `${decodedDesc}. Sign in below with your Email & Password.`
+              : 'That verification link could not be completed. Sign in below with your Email & Password.'
         );
         setAuthModalOpen(true);
       }

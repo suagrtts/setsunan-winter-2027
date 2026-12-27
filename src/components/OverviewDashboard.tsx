@@ -5,15 +5,13 @@ import {
   ArrowRight,
   CalendarDays,
   Check,
-  CheckCircle2,
-  Clock,
+  ChevronDown,
   Copy,
   CreditCard,
   ExternalLink,
   Luggage,
   PlaneLanding,
   PlaneTakeoff,
-  Snowflake,
   TrainFront,
   Wallet,
   X,
@@ -83,7 +81,8 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   } = useTripStore();
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [checklistFilter, setChecklistFilter] = useState<'all' | 'todo' | 'done'>('all');
+  const [showAllChecklist, setShowAllChecklist] = useState(false);
+  const [flightOpen, setFlightOpen] = useState(false);
   const [flywireOpen, setFlywireOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [flywireStepsDone, setFlywireStepsDone] = useState<number[]>([]);
@@ -111,11 +110,15 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     return { done, total, pct: total ? Math.round((done / total) * 100) : 0, nextUrgent };
   }, [checklist]);
 
-  const filteredChecklist = useMemo(() => {
-    if (checklistFilter === 'todo') return checklist.filter((i) => !i.isDone);
-    if (checklistFilter === 'done') return checklist.filter((i) => i.isDone);
-    return checklist;
-  }, [checklist, checklistFilter]);
+  // Progressive disclosure: show top 4 upcoming (incomplete first) unless expanded
+  const visibleChecklist = useMemo(() => {
+    if (showAllChecklist) return checklist;
+    const ordered = [
+      ...checklist.filter((i) => !i.isDone),
+      ...checklist.filter((i) => i.isDone),
+    ];
+    return ordered.slice(0, 4);
+  }, [checklist, showAllChecklist]);
 
   const packingStats = useMemo(() => {
     const packed = packingItems.filter((i) => i.isPacked).length;
@@ -133,7 +136,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     return { totalJpy, totalPhp, count: expenses.length };
   }, [expenses, fxRate]);
 
-  // Auto-computed arrival & departure logistics from user flight inputs
   const flightEta = useMemo(() => {
     const arr = profile.arrivalTime || '15:30';
     const dep = profile.departureTime || '16:45';
@@ -143,8 +145,23 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     const kixArrivalTarget = shiftHHMM(dep, -150);
     const arrHour = Number(arr.split(':')[0] ?? 15);
     const lateArrival = Number.isFinite(arrHour) && arrHour >= 21;
-    return { icPickup, dormArrival, leaveDormBy, kixArrivalTarget, lateArrival };
-  }, [profile.arrivalTime, profile.departureTime]);
+    const hasSavedFlights = Boolean(
+      profile.arrivalFlight.trim() || profile.departureFlight.trim()
+    );
+    return {
+      icPickup,
+      dormArrival,
+      leaveDormBy,
+      kixArrivalTarget,
+      lateArrival,
+      hasSavedFlights,
+    };
+  }, [
+    profile.arrivalFlight,
+    profile.arrivalTime,
+    profile.departureFlight,
+    profile.departureTime,
+  ]);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -152,7 +169,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
     } catch {
-      // Clipboard API fallback ignored cleanly
+      // Ignore clipboard failure cleanly
     }
   };
 
@@ -163,119 +180,87 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Row 1: Asymmetrical 12-Col Hero Bento (7 cols Flagship + 5 cols Dynamic Next Deadline) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Flagship Departure Command Card (2x visual weight) */}
-        <div className="lg:col-span-7 surface-card p-6 sm:p-7 flex flex-col justify-between gap-6">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono-data text-xs font-medium text-[var(--accent-emerald)]">
-                {PROGRAM_INFO.datesLabel} · {PROGRAM_INFO.durationLabel}
-              </span>
-              <span className="font-mono-data text-xs text-[var(--text-muted)]">
-                CEB ⇄ KIX · {PROGRAM_INFO.cituCount} CIT-U / {PROGRAM_INFO.cohortTotal} Total
-              </span>
-            </div>
-
-            <h1 className="text-2xl sm:text-[32px] font-extrabold tracking-tight leading-[1.15] text-[var(--text-primary)]">
+    <div className="space-y-8">
+      {/* Row 1: Calm Spacious Hero + Single Priority Action */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Flagship Countdown Card */}
+        <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-7">
+          <div className="space-y-2.5">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              {PROGRAM_INFO.datesLabel} · Osaka · {PROGRAM_INFO.cituCount} CIT-U delegates
+            </p>
+            <h1 className="text-2xl sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)]">
               Setsunan University Winter Program 2027
             </h1>
-
-            <p className="text-sm text-[var(--text-secondary)] max-w-[62ch] leading-relaxed">
-              Your complete Osaka operations hub — track updated deadlines, Keihan railway
-              commutes from Noe Dormitory, daily campus timetables, JPY⇄PHP spending, and winter
-              packing weights in one place.
+            <p className="text-sm text-[var(--text-secondary)] max-w-[54ch] leading-relaxed">
+              Pre-departure deadlines, 13-day campus schedule, Keihan rail commutes from Noe
+              Dormitory, and winter essentials.
             </p>
           </div>
 
-          {/* Live Precision Countdown Track (concentric outer 14px, pad 6px -> inner 8px) */}
-          <div className="rounded-[14px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-1.5">
+          {/* Open Architectural Countdown Strip (subtle vertical hairlines, zero noisy nested boxes) */}
+          <div className="border-y border-[var(--border-subtle)] py-5">
             {countdown.phase === 'upcoming' ? (
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)]">
                 {[
                   { label: 'Days', value: String(countdown.days).padStart(2, '0') },
                   { label: 'Hours', value: String(countdown.hours).padStart(2, '0') },
                   { label: 'Minutes', value: String(countdown.minutes).padStart(2, '0') },
                   { label: 'Seconds', value: String(countdown.seconds).padStart(2, '0') },
                 ].map((unit) => (
-                  <div
-                    key={unit.label}
-                    className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] py-3 px-2 text-center"
-                  >
-                    <div className="font-mono-data text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-none">
+                  <div key={unit.label} className="px-2 sm:px-4 first:pl-0 last:pr-0">
+                    <div className="font-mono-data text-2xl sm:text-[30px] font-semibold text-[var(--text-primary)] leading-none">
                       {unit.value}
                     </div>
-                    <div className="text-[11px] font-medium text-[var(--text-muted)] mt-1.5">
-                      {unit.label}
-                    </div>
+                    <div className="text-xs text-[var(--text-muted)] mt-2">{unit.label}</div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] py-4 px-4 flex items-center justify-between">
+              <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-medium text-[var(--text-muted)]">
-                    Program Status (Osaka JST)
-                  </div>
-                  <div className="text-xl font-bold text-[var(--accent-emerald)] mt-0.5 tabular-nums">
+                  <div className="text-xs text-[var(--text-muted)]">Program status (Osaka JST)</div>
+                  <div className="text-xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">
                     {countdown.phase === 'active'
                       ? `Live in Osaka — Day ${countdown.activeDay} of 13`
                       : 'Winter Program 2027 Completed'}
                   </div>
                 </div>
-                <TrainFront className="w-6 h-6 text-[var(--accent-emerald)]" />
+                <TrainFront className="w-5 h-5 text-[var(--text-muted)]" />
               </div>
             )}
           </div>
 
-          {/* Primary Actions & Progress Summary */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setFlywireOpen(true)}
-                className="btn-primary"
-              >
-                <CreditCard className="w-4 h-4" />
-                Flywire ¥85,000 Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('itinerary')}
-                className="btn-secondary"
-              >
-                13-Day Timetable
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-4 text-xs text-[var(--text-secondary)]">
-              <span className="tabular-nums">
-                Readiness{' '}
-                <strong className="font-mono-data text-[var(--text-primary)]">
-                  {checklistStats.done}/{checklistStats.total}
-                </strong>
-              </span>
-              <span className="tabular-nums">
-                Packed{' '}
-                <strong className="font-mono-data text-[var(--text-primary)]">
-                  {packingStats.packed}/{packingStats.total}
-                </strong>
-              </span>
-            </div>
+          {/* Primary CTA + Quiet Secondary Link */}
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setFlywireOpen(true)} className="btn-primary">
+              <CreditCard className="w-4 h-4" />
+              Flywire ¥85,000 Guide
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('itinerary')}
+              className="btn-ghost"
+            >
+              View timetable
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        {/* Dynamic Next-Deadline Spotlight (5 cols) */}
-        <div className="lg:col-span-5 surface-card p-6 flex flex-col justify-between gap-5">
+        {/* Next Priority Action Card */}
+        <div className="lg:col-span-5 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-bold text-[var(--text-primary)]">
-                Next Priority Action
-              </h2>
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Next action</h2>
               {checklistStats.nextUrgent && (
-                <span className="font-mono-data text-[11px] font-semibold px-2.5 py-1 rounded-[8px] bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] border border-[var(--accent-vermilion-border)]">
+                <span
+                  className={`text-xs font-medium ${
+                    checklistStats.nextUrgent.urgency === 'urgent'
+                      ? 'text-[var(--accent-urgent)]'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
                   {checklistStats.nextUrgent.dueLabel}
                 </span>
               )}
@@ -283,461 +268,453 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
             {checklistStats.nextUrgent ? (
               <div className="space-y-3">
-                <div className="text-lg font-bold text-[var(--text-primary)] leading-snug">
+                <div className="text-lg font-semibold text-[var(--text-primary)] leading-snug">
                   {checklistStats.nextUrgent.title}
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
                   {checklistStats.nextUrgent.summary}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-2">
                   {checklistStats.nextUrgent.opensFlywire ? (
                     <button
                       type="button"
                       onClick={() => setFlywireOpen(true)}
-                      className="btn-primary"
+                      className="btn-secondary"
                     >
-                      Open Step-by-Step Guide
+                      Open payment guide
                     </button>
                   ) : checklistStats.nextUrgent.actionUrl ? (
                     <a
                       href={checklistStats.nextUrgent.actionUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn-primary"
+                      className="btn-secondary"
                     >
-                      {checklistStats.nextUrgent.actionLabel ?? 'Open Link'}
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      {checklistStats.nextUrgent.actionLabel ?? 'Open link'}
+                      <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                     </a>
                   ) : null}
 
                   <button
                     type="button"
                     onClick={() => toggleChecklistItem(checklistStats.nextUrgent!.itemKey)}
-                    className="btn-secondary"
+                    className="btn-ghost"
                   >
-                    <Check className="w-4 h-4 text-[var(--accent-emerald)]" />
-                    Mark Complete
+                    <Check className="w-4 h-4" />
+                    Mark complete
                   </button>
                 </div>
               </div>
             ) : (
-              <div className="p-4 rounded-[12px] bg-[var(--accent-emerald-soft)] border border-[var(--accent-emerald-border)] space-y-1.5">
-                <div className="flex items-center gap-2 text-sm font-bold text-[var(--accent-emerald)]">
-                  <CheckCircle2 className="w-4 h-4" />
-                  All 8 Pre-Departure Deadlines Cleared
+              <div className="space-y-1.5 pt-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                  <Check className="w-4 h-4 text-[var(--accent-done)]" />
+                  All 8 pre-departure deadlines cleared
                 </div>
-                <p className="text-xs text-[var(--text-secondary)]">
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                   You are cleared for departure to Kansai International Airport on Jan 17, 2027.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Operational Context Footer: Dorm + Osaka January Weather */}
-          <div className="space-y-2.5 pt-4 border-t border-[var(--border-subtle)]">
-            <div className="flex items-start gap-2.5 text-xs">
-              <Snowflake className="w-4 h-4 text-[var(--accent-jr-blue)] shrink-0 mt-0.5" />
-              <div className="text-[var(--text-secondary)] leading-relaxed">
-                <strong className="text-[var(--text-primary)]">Osaka January Climate:</strong>{' '}
-                <span className="font-mono-data">8–10°C</span> day /{' '}
-                <span className="font-mono-data">1–3°C</span> night. Pack windproof outer layers
-                for Uji & Awaji Island.
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-xs surface-subtle px-3 py-2">
-              <span className="text-[var(--text-secondary)] truncate">
-                Dorm: <strong className="text-[var(--text-primary)]">Noe (KH05) Exit 1</strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('transit')}
-                className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-semibold text-[var(--accent-emerald)] hover:underline shrink-0 cursor-pointer"
-              >
-                Route & Kanji Card →
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Row 2: Pre-Departure Checklist (7 cols) + Flight Itinerary & Auto-ETA (5 cols) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Pre-Departure Readiness Checklist */}
-        <div className="lg:col-span-7 surface-card p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                Pre-Departure Action Timeline
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Follow in exact sequence — updated deadlines include Jan 9 Flywire & Jan 12 Flight
-                Itinerary.
-              </p>
-            </div>
-
-            {/* Concentric Filter Tabs */}
-            <div className="inline-flex items-center p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-              {(
-                [
-                  { id: 'all', label: `All (${checklistStats.total})` },
-                  { id: 'todo', label: `Due (${checklistStats.total - checklistStats.done})` },
-                  { id: 'done', label: `Done (${checklistStats.done})` },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setChecklistFilter(f.id)}
-                  className={`min-h-[44px] px-3 rounded-[8px] text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
-                    checklistFilter === f.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-default)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Progress Bar */}
-          <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden mb-4">
-            <motion.div
-              className="h-full rounded-full bg-[var(--accent-emerald)]"
-              initial={false}
-              animate={{ width: `${checklistStats.pct}%` }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            />
-          </div>
-
-          <ul className="divide-y divide-[var(--border-subtle)]">
-            {filteredChecklist.map((item) => (
-              <li key={item.itemKey} className="py-3 first:pt-1 last:pb-1">
-                <div className="flex items-start gap-3">
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={item.isDone}
-                    aria-label={`Mark "${item.title}" as ${item.isDone ? 'incomplete' : 'complete'}`}
-                    onClick={() => toggleChecklistItem(item.itemKey)}
-                    className="min-w-[44px] min-h-[44px] -ml-2 -my-1.5 inline-flex items-center justify-center rounded-[10px] shrink-0 cursor-pointer group"
-                  >
-                    <span
-                      className={`w-5 h-5 rounded-[6px] border flex items-center justify-center transition-all duration-150 ${
-                        item.isDone
-                          ? 'bg-[var(--btn-emerald-bg)] border-[var(--btn-emerald-bg)] text-white scale-100'
-                          : 'border-[var(--border-strong)] bg-[var(--bg-surface)] group-hover:border-[var(--accent-emerald)]'
-                      }`}
-                    >
-                      {item.isDone && <Check className="w-3.5 h-3.5" strokeWidth={2.8} />}
-                    </span>
-                  </button>
-
-                  <div className="flex-1 min-w-0 pt-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`text-sm font-semibold transition-colors ${
-                          item.isDone
-                            ? 'line-through text-[var(--text-muted)]'
-                            : 'text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {item.title}
-                      </span>
-                      <span
-                        className={`font-mono-data text-[11px] font-medium px-2 py-0.5 rounded-[6px] ${
-                          item.isDone
-                            ? 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
-                            : item.urgency === 'urgent'
-                              ? 'bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)]'
-                              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {item.dueLabel}
-                        {item.isExtended ? ' · Ext.' : ''}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-                      {item.summary}
-                    </p>
-                  </div>
-
-                  {item.opensFlywire ? (
-                    <button
-                      type="button"
-                      onClick={() => setFlywireOpen(true)}
-                      className="min-h-[44px] px-3.5 rounded-[9px] text-xs font-semibold bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] border border-[var(--accent-vermilion-border)] hover:opacity-90 shrink-0 cursor-pointer"
-                    >
-                      Guide
-                    </button>
-                  ) : item.actionUrl ? (
-                    <a
-                      href={item.actionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[44px] px-3.5 rounded-[9px] text-xs font-semibold bg-[var(--bg-subtle)] text-[var(--text-primary)] border border-[var(--border-default)] hover:border-[var(--border-strong)] inline-flex items-center gap-1 shrink-0"
-                    >
-                      {item.actionLabel}
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-            {filteredChecklist.length === 0 && (
-              <li className="py-6 text-center text-xs text-[var(--text-muted)]">
-                No tasks in this filter.
-              </li>
-            )}
-          </ul>
-        </div>
-
-        {/* Flight Itinerary & Auto-Computed Dorm / Airport ETA Card */}
-        <div className="lg:col-span-5 surface-card p-6 space-y-5">
-          <div>
-            <h2 className="text-lg font-bold text-[var(--text-primary)]">
-              Flight & Airport Transfer Calculator
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Enter your CEB ⇄ KIX flight times (JST) to calculate International House check-in ETA
-              and Jan 29 dorm move-out cutoff.
-            </p>
-          </div>
-
-          {/* Jan 17 Arrival Block */}
-          <div className="surface-subtle p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
-                <PlaneLanding className="w-4 h-4 text-[var(--accent-emerald)]" />
-                Sun, Jan 17 · Arrival at KIX
-              </span>
-              <span className="font-mono-data text-[11px] text-[var(--text-muted)]">CEB → KIX</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label
-                  htmlFor="arrival-flight"
-                  className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
-                >
-                  Flight Number
-                </label>
-                <input
-                  id="arrival-flight"
-                  type="text"
-                  placeholder="e.g. PR 410"
-                  value={profile.arrivalFlight}
-                  onChange={(e) => void updateProfile({ arrivalFlight: e.target.value })}
-                  className="input-field font-mono-data uppercase"
-                  maxLength={16}
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="arrival-time"
-                  className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
-                >
-                  Landing Time (JST)
-                </label>
-                <input
-                  id="arrival-time"
-                  type="time"
-                  value={profile.arrivalTime || '15:30'}
-                  onChange={(e) => void updateProfile({ arrivalTime: e.target.value })}
-                  className="input-field font-mono-data"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">JR KIX Rapid Board</div>
-                <div className="font-mono-data text-sm font-bold text-[var(--text-primary)] mt-0.5">
-                  ~{flightEta.icPickup} JST
-                </div>
-              </div>
-              <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--accent-emerald-border)] p-2.5">
-                <div className="text-[11px] text-[var(--accent-emerald)] font-medium">
-                  Est. Dorm Check-In
-                </div>
-                <div className="font-mono-data text-sm font-bold text-[var(--accent-emerald)] mt-0.5">
-                  ~{flightEta.dormArrival} JST
-                </div>
-              </div>
-            </div>
-
-            {flightEta.lateArrival && (
-              <div className="flex items-start gap-2 text-[11px] text-[var(--accent-amber)] bg-[var(--accent-amber-soft)] border border-[var(--accent-amber-border)] rounded-[8px] p-2.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>
-                  Late landing after 21:00 JST — notify Naoki Ito on LINE and Dorm Reception (
-                  <span className="font-mono-data">{KEY_LOCATIONS.dorm.phone}</span>) ahead of time.
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Jan 29 Departure Block */}
-          <div className="surface-subtle p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
-                <PlaneTakeoff className="w-4 h-4 text-[var(--accent-vermilion)]" />
-                Fri, Jan 29 · Departure from KIX
-              </span>
-              <span className="font-mono-data text-[11px] text-[var(--text-muted)]">KIX → CEB</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label
-                  htmlFor="departure-flight"
-                  className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
-                >
-                  Flight Number
-                </label>
-                <input
-                  id="departure-flight"
-                  type="text"
-                  placeholder="e.g. PR 409"
-                  value={profile.departureFlight}
-                  onChange={(e) => void updateProfile({ departureFlight: e.target.value })}
-                  className="input-field font-mono-data uppercase"
-                  maxLength={16}
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="departure-time"
-                  className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
-                >
-                  Takeoff Time (JST)
-                </label>
-                <input
-                  id="departure-time"
-                  type="time"
-                  value={profile.departureTime || '16:45'}
-                  onChange={(e) => void updateProfile({ departureTime: e.target.value })}
-                  className="input-field font-mono-data"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--accent-vermilion-border)] p-2.5">
-                <div className="text-[11px] text-[var(--accent-vermilion)] font-medium">
-                  Leave Dorm By (-4h)
-                </div>
-                <div className="font-mono-data text-sm font-bold text-[var(--accent-vermilion)] mt-0.5">
-                  {flightEta.leaveDormBy} JST
-                </div>
-              </div>
-              <div className="rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2.5">
-                <div className="text-[11px] text-[var(--text-muted)]">Target KIX Check-In</div>
-                <div className="font-mono-data text-sm font-bold text-[var(--text-primary)] mt-0.5">
-                  {flightEta.kixArrivalTarget} JST
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-1">
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5" />
-              Submit itinerary to Ms. Jessa by Jan 12
-            </span>
+          <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+            <span className="truncate">Dormitory · Noe Station Exit 1 · 1–9°C Jan</span>
             <button
               type="button"
-              onClick={() => onNavigateTab('toolkit', 'cohort')}
-              className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-semibold text-[var(--accent-emerald)] hover:underline cursor-pointer"
+              onClick={() => onNavigateTab('transit')}
+              className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline shrink-0 cursor-pointer"
             >
-              Share with Cohort →
+              Transit →
             </button>
           </div>
         </div>
       </section>
 
-      {/* Row 3: Live Operational Quick-Jump Cards */}
-      <section aria-label="Quick module shortcuts" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Row 2: Calm Pre-Departure Checklist (Top 4 by Default + Show All 8) */}
+      <section className="surface-card p-6 sm:p-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              Pre-departure checklist
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              Updated deadlines include Jan 9 Flywire fee and Jan 12 flight itinerary.
+            </p>
+          </div>
+          <span className="font-mono-data text-xs text-[var(--text-muted)]">
+            {checklistStats.done} / {checklistStats.total} done
+          </span>
+        </div>
+
+        {/* Ultra-thin 2px Monochrome Progress Line */}
+        <div className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden mb-5">
+          <motion.div
+            className="h-full bg-[var(--text-primary)]"
+            initial={false}
+            animate={{ width: `${checklistStats.pct}%` }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          />
+        </div>
+
+        <ul className="divide-y divide-[var(--border-subtle)]">
+          {visibleChecklist.map((item) => (
+            <li key={item.itemKey} className="py-3.5 first:pt-0 last:pb-0">
+              <div className="flex items-start gap-3">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={item.isDone}
+                  aria-label={`Mark "${item.title}" as ${item.isDone ? 'incomplete' : 'complete'}`}
+                  onClick={() => toggleChecklistItem(item.itemKey)}
+                  className="min-w-[44px] min-h-[44px] -ml-2.5 -my-1.5 inline-flex items-center justify-center rounded-[8px] shrink-0 cursor-pointer group"
+                >
+                  <span
+                    className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
+                      item.isDone
+                        ? 'bg-[var(--ink-solid-bg)] border-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]'
+                        : 'border-[var(--border-strong)] bg-transparent group-hover:border-[var(--text-primary)]'
+                    }`}
+                  >
+                    {item.isDone && <Check className="w-3 h-3" strokeWidth={2.6} />}
+                  </span>
+                </button>
+
+                <div className="flex-1 min-w-0 pt-0.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <span
+                      className={`text-sm font-medium transition-colors ${
+                        item.isDone
+                          ? 'line-through text-[var(--text-muted)]'
+                          : 'text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {item.title}
+                    </span>
+                    <span
+                      className={`text-xs ${
+                        item.isDone
+                          ? 'text-[var(--text-muted)]'
+                          : item.urgency === 'urgent'
+                            ? 'text-[var(--accent-urgent)] font-medium'
+                            : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {item.dueLabel}
+                      {item.isExtended ? ' · Extended' : ''}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {item.summary}
+                  </p>
+                </div>
+
+                {item.opensFlywire ? (
+                  <button
+                    type="button"
+                    onClick={() => setFlywireOpen(true)}
+                    className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
+                  >
+                    Guide
+                  </button>
+                ) : item.actionUrl ? (
+                  <a
+                    href={item.actionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
+                  >
+                    {item.actionLabel}
+                    <ExternalLink className="w-3 h-3 text-[var(--text-muted)]" />
+                  </a>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        {checklist.length > 4 && (
+          <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setShowAllChecklist((v) => !v)}
+              className="btn-ghost -ml-3 text-xs text-[var(--text-primary)]"
+            >
+              {showAllChecklist
+                ? 'Show fewer'
+                : `Show all ${checklist.length} items`}
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showAllChecklist ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            <span className="text-xs text-[var(--text-muted)]">
+              {checklistStats.total - checklistStats.done} remaining
+            </span>
+          </div>
+        )}
+      </section>
+
+      {/* Row 3: Collapsible Flight Transfer Calculator (Collapsed Summary by Default) */}
+      <section className="surface-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setFlightOpen((v) => !v)}
+          aria-expanded={flightOpen}
+          className="w-full min-h-[60px] px-6 sm:px-8 py-4 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+        >
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-[var(--text-primary)]">
+              Flight transfer calculator
+            </div>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
+              {flightEta.hasSavedFlights
+                ? `${profile.arrivalFlight || 'Jan 17'} → Dorm ~${flightEta.dormArrival} JST · Leave Jan 29 by ${flightEta.leaveDormBy} JST`
+                : 'Add flight times to calculate KIX transfer ETA & Jan 29 dorm cutoff'}
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] shrink-0">
+            <span>{flightOpen ? 'Hide' : 'Configure'}</span>
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${flightOpen ? 'rotate-180' : ''}`}
+            />
+          </span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {flightOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="px-6 sm:px-8 pb-7 pt-4 border-t border-[var(--border-subtle)] space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Arrival Block */}
+                  <div className="surface-subtle p-4 space-y-3.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                        <PlaneLanding className="w-4 h-4 text-[var(--text-muted)]" />
+                        Sun, Jan 17 · Arrival at KIX
+                      </span>
+                      <span className="font-mono-data text-[var(--text-muted)]">CEB → KIX</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="arrival-flight"
+                          className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
+                        >
+                          Flight number
+                        </label>
+                        <input
+                          id="arrival-flight"
+                          type="text"
+                          placeholder="e.g. PR 410"
+                          value={profile.arrivalFlight}
+                          onChange={(e) => void updateProfile({ arrivalFlight: e.target.value })}
+                          className="input-field font-mono-data uppercase"
+                          maxLength={16}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="arrival-time"
+                          className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
+                        >
+                          Landing (JST)
+                        </label>
+                        <input
+                          id="arrival-time"
+                          type="time"
+                          value={profile.arrivalTime || '15:30'}
+                          onChange={(e) => void updateProfile({ arrivalTime: e.target.value })}
+                          className="input-field font-mono-data"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+                      <span className="text-[var(--text-muted)]">
+                        JR Rapid{' '}
+                        <span className="font-mono-data text-[var(--text-secondary)]">
+                          ~{flightEta.icPickup}
+                        </span>
+                      </span>
+                      <span className="text-[var(--text-secondary)]">
+                        Dorm check-in{' '}
+                        <strong className="font-mono-data text-[var(--text-primary)]">
+                          ~{flightEta.dormArrival} JST
+                        </strong>
+                      </span>
+                    </div>
+
+                    {flightEta.lateArrival && (
+                      <p className="flex items-start gap-2 text-xs text-[var(--accent-urgent)] pt-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                        <span>
+                          Landing after 21:00 JST — alert Naoki Ito on LINE and Dorm Reception (
+                          <span className="font-mono-data">{KEY_LOCATIONS.dorm.phone}</span>).
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Departure Block */}
+                  <div className="surface-subtle p-4 space-y-3.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                        <PlaneTakeoff className="w-4 h-4 text-[var(--text-muted)]" />
+                        Fri, Jan 29 · Departure from KIX
+                      </span>
+                      <span className="font-mono-data text-[var(--text-muted)]">KIX → CEB</span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="departure-flight"
+                          className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
+                        >
+                          Flight number
+                        </label>
+                        <input
+                          id="departure-flight"
+                          type="text"
+                          placeholder="e.g. PR 409"
+                          value={profile.departureFlight}
+                          onChange={(e) => void updateProfile({ departureFlight: e.target.value })}
+                          className="input-field font-mono-data uppercase"
+                          maxLength={16}
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="departure-time"
+                          className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
+                        >
+                          Takeoff (JST)
+                        </label>
+                        <input
+                          id="departure-time"
+                          type="time"
+                          value={profile.departureTime || '16:45'}
+                          onChange={(e) => void updateProfile({ departureTime: e.target.value })}
+                          className="input-field font-mono-data"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
+                      <span className="text-[var(--text-secondary)]">
+                        Leave dorm by{' '}
+                        <strong className="font-mono-data text-[var(--accent-urgent)]">
+                          {flightEta.leaveDormBy} JST
+                        </strong>
+                      </span>
+                      <span className="text-[var(--text-muted)]">
+                        KIX check-in{' '}
+                        <span className="font-mono-data text-[var(--text-secondary)]">
+                          {flightEta.kixArrivalTarget}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+                  <span>Submit itinerary to Ms. Jessa by Jan 12, 2027</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('toolkit', 'cohort')}
+                    className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
+                  >
+                    Share with cohort →
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </section>
+
+      {/* Row 4: Quiet 4-Column Navigation Grid */}
+      <section aria-label="Workspace shortcuts" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => onNavigateTab('itinerary')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-all hover:-translate-y-0.5 cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
         >
           <div className="flex items-center justify-between mb-3">
-            <CalendarDays className="w-5 h-5 text-[var(--accent-emerald)]" strokeWidth={2} />
+            <CalendarDays className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
             <span className="font-mono-data text-xs text-[var(--text-muted)]">
-              {pollVotes.length} poll {pollVotes.length === 1 ? 'vote' : 'votes'}
+              {pollVotes.length} {pollVotes.length === 1 ? 'vote' : 'votes'}
             </span>
           </div>
-          <div className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-emerald)] transition-colors">
-            13-Day Timetable & Poll
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Kamada & Fujimoto classes, Uji, Awaji Island & Sun Jan 24 excursion vote.
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Itinerary & Poll</div>
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            13 days · Uji · Awaji · Sun Jan 24
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('transit')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-all hover:-translate-y-0.5 cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
         >
           <div className="flex items-center justify-between mb-3">
-            <TrainFront className="w-5 h-5 text-[var(--accent-jr-blue)]" strokeWidth={2} />
+            <TrainFront className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
             <span className="font-mono-data text-xs text-[var(--text-muted)]">KH05 → KH17</span>
           </div>
-          <div className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-emerald)] transition-colors">
-            Transit & Kanji Cards
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            KIX Rapid Cars 1–4, Noe Local warning, Neyagawashi Bus Stop #3 & taxi cards.
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Transit & Kanji</div>
+          <p className="text-xs text-[var(--text-muted)] mt-1">
+            KIX Rapid · Noe Local · Bus Stop #3
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('budget')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-all hover:-translate-y-0.5 cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
         >
           <div className="flex items-center justify-between mb-3">
-            <Wallet className="w-5 h-5 text-[var(--accent-vermilion)]" strokeWidth={2} />
+            <Wallet className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
             <span className="font-mono-data text-xs text-[var(--text-muted)]">
               ¥1 = ₱{fxRate.toFixed(2)}
             </span>
           </div>
-          <div className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-emerald)] transition-colors">
-            Budget & JPY⇄PHP
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1 tabular-nums">
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Budget & FX</div>
+          <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
             {expenseStats.count > 0
-              ? `Logged ¥${expenseStats.totalJpy.toLocaleString()} (~₱${expenseStats.totalPhp.toLocaleString()}) across ${expenseStats.count} items.`
-              : 'Instant Tax-Free converter, ¥85k baseline & 7-Bank ATM guide.'}
+              ? `¥${expenseStats.totalJpy.toLocaleString()} (~₱${expenseStats.totalPhp.toLocaleString()})`
+              : 'JPY⇄PHP converter & baseline'}
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('packing')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-all hover:-translate-y-0.5 cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
         >
           <div className="flex items-center justify-between mb-3">
-            <Luggage className="w-5 h-5 text-[var(--accent-amber)]" strokeWidth={2} />
+            <Luggage className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
             <span className="font-mono-data text-xs text-[var(--text-muted)]">
               {packingStats.checkInKg.toFixed(1)} / 20 kg
             </span>
           </div>
-          <div className="text-sm font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-emerald)] transition-colors">
-            Winter Packing & Weight
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-1 tabular-nums">
-            {packingStats.packed} of {packingStats.total} packed — 1°C–9°C Osaka layering &
-            power bank carry-on alerts.
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Winter Packing</div>
+          <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
+            {packingStats.packed} of {packingStats.total} items packed
           </p>
         </button>
       </section>
 
-      {/* Interactive Flywire ¥85,000 Slide-Over Drawer */}
+      {/* Slide-Over Flywire ¥85,000 Payment Guide */}
       <AnimatePresence>
         {flywireOpen && (
           <div
@@ -759,7 +736,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="relative z-10 w-full max-w-lg h-[100dvh] bg-[var(--bg-elevated)] border-l border-[var(--border-default)] flex flex-col"
               style={{ boxShadow: 'var(--shadow-modal)' }}
             >
@@ -767,44 +744,42 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 <div>
                   <h2
                     id="flywire-drawer-title"
-                    className="text-lg font-bold text-[var(--text-primary)]"
+                    className="text-lg font-semibold text-[var(--text-primary)]"
                   >
-                    Flywire Payment Guide — ¥85,000
+                    Flywire payment guide
                   </h2>
-                  <p className="text-xs text-[var(--accent-vermilion)] font-medium mt-0.5">
-                    Due {PROGRAM_INFO.flywire.deadlineLabel} · Screenshot receipt for Ms. Jessa
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    Due <span className="text-[var(--accent-urgent)] font-medium">{PROGRAM_INFO.flywire.deadlineLabel}</span> · Send confirmation screenshot to Ms. Jessa
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setFlywireOpen(false)}
                   aria-label="Close Flywire guide"
-                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-                {/* 1-Tap Copy Cards for Exact Flywire Fields */}
+              <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+                {/* 1-Tap Copy Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="surface-subtle p-3.5 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                        Exact Amount (JPY)
-                      </div>
-                      <div className="font-mono-data text-lg font-bold text-[var(--text-primary)] mt-0.5">
+                      <div className="text-[11px] text-[var(--text-muted)]">Exact amount (JPY)</div>
+                      <div className="font-mono-data text-lg font-semibold text-[var(--text-primary)] mt-0.5">
                         85000
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => void copyText('amount', '85000')}
-                      className="min-h-[44px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-strong)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="btn-secondary min-h-[44px] px-3 text-xs"
                     >
                       {copiedKey === 'amount' ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
+                          <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
                           Copied
                         </>
                       ) : (
@@ -818,10 +793,8 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
                   <div className="surface-subtle p-3.5 flex items-center justify-between gap-2">
                     <div>
-                      <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                        Invoice Number
-                      </div>
-                      <div className="font-mono-data text-lg font-bold text-[var(--accent-vermilion)] mt-0.5">
+                      <div className="text-[11px] text-[var(--text-muted)]">Invoice number</div>
+                      <div className="font-mono-data text-lg font-semibold text-[var(--text-primary)] mt-0.5">
                         {PROGRAM_INFO.flywire.invoiceCode}
                       </div>
                     </div>
@@ -830,11 +803,11 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                       onClick={() =>
                         void copyText('invoice', PROGRAM_INFO.flywire.invoiceCode)
                       }
-                      className="min-h-[44px] px-3 rounded-[9px] bg-[var(--bg-surface)] border border-[var(--border-default)] hover:border-[var(--border-strong)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="btn-secondary min-h-[44px] px-3 text-xs"
                     >
                       {copiedKey === 'invoice' ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[var(--accent-emerald)]" />
+                          <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
                           Copied
                         </>
                       ) : (
@@ -847,12 +820,12 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </div>
                 </div>
 
-                {/* Interactive 7-Step Payment Walkthrough */}
-                <div className="space-y-2">
-                  <div className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                    Step-by-Step Checklist
+                {/* 7-Step Checklist */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-medium text-[var(--text-muted)]">
+                    Step-by-step instructions
                   </div>
-                  <ol className="space-y-2">
+                  <ol className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
                     {PROGRAM_INFO.flywire.steps.map((step, idx) => {
                       const done = flywireStepsDone.includes(idx);
                       return (
@@ -860,20 +833,16 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                           <button
                             type="button"
                             onClick={() => toggleFlywireStep(idx)}
-                            className={`w-full min-h-[44px] p-3 rounded-[10px] border text-left flex items-start gap-3 transition-colors cursor-pointer ${
-                              done
-                                ? 'bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald-border)]'
-                                : 'bg-[var(--bg-surface)] border-[var(--border-default)] hover:border-[var(--border-strong)]'
-                            }`}
+                            className="w-full min-h-[48px] py-3 text-left flex items-start gap-3 hover:bg-[var(--bg-subtle)]/40 transition-colors cursor-pointer"
                           >
                             <span
-                              className={`w-6 h-6 rounded-full shrink-0 font-mono-data text-xs font-bold flex items-center justify-center mt-0.5 ${
+                              className={`w-5 h-5 rounded-full shrink-0 font-mono-data text-[11px] font-semibold flex items-center justify-center mt-0.5 ${
                                 done
-                                  ? 'bg-[var(--btn-emerald-bg)] text-white'
+                                  ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]'
                                   : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                               }`}
                             >
-                              {done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                              {done ? <Check className="w-3 h-3" /> : idx + 1}
                             </span>
                             <span
                               className={`text-xs leading-relaxed ${
@@ -891,13 +860,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </ol>
                 </div>
 
-                {/* Visa Timing Tip */}
-                <div className="p-3.5 rounded-[12px] bg-[var(--accent-amber-soft)] border border-[var(--accent-amber-border)] text-xs text-[var(--text-primary)] leading-relaxed">
-                  <strong className="font-semibold text-[var(--accent-amber)]">
-                    Visa Timing Tip:
+                {/* Quiet Timing Note (No tinted amber box) */}
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    Visa timing note:
                   </strong>{' '}
                   {PROGRAM_INFO.flywire.tip}
-                </div>
+                </p>
               </div>
 
               <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3">
@@ -910,8 +879,8 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   }}
                   className="btn-secondary"
                 >
-                  <Check className="w-4 h-4 text-[var(--accent-emerald)]" />
-                  Mark Fee Paid
+                  <Check className="w-4 h-4" />
+                  Mark fee paid
                 </button>
                 <a
                   href={PROGRAM_INFO.flywire.url}
@@ -919,7 +888,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   rel="noopener noreferrer"
                   className="btn-primary"
                 >
-                  Open Flywire Portal
+                  Open Flywire portal
                   <ExternalLink className="w-4 h-4" />
                 </a>
               </div>

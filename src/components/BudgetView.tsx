@@ -2,13 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Check,
+  ChevronDown,
   Cloud,
-  CreditCard,
   Landmark,
   Plus,
   Trash2,
-  TrendingDown,
-  Wallet,
 } from 'lucide-react';
 import {
   BUDGET_BASELINE_ITEMS,
@@ -26,7 +24,6 @@ import {
 import {
   BUDGET_CATEGORIES,
   BudgetBreakdownSection,
-  CATEGORY_COLOR_MAP,
   getEffectiveItemAmounts,
   type BaselineOverride,
   type BudgetCategory,
@@ -94,6 +91,7 @@ export function BudgetView() {
   const prefersReduced = useReducedMotion();
 
   const [overrides, setOverrides] = useState<Record<string, BaselineOverride>>(readOverrides);
+  const [strategyOpen, setStrategyOpen] = useState(false);
 
   // Expense form state
   const [title, setTitle] = useState('');
@@ -106,7 +104,6 @@ export function BudgetView() {
   const [formError, setFormError] = useState<string | null>(null);
   const [justLogged, setJustLogged] = useState(false);
 
-  // Category filter for expense list
   const [filterCategory, setFilterCategory] = useState<'All' | BudgetCategory>('All');
 
   const loggerFormRef = useRef<HTMLFormElement | null>(null);
@@ -120,7 +117,6 @@ export function BudgetView() {
     }
   }, [overrides]);
 
-  // Planned totals
   const plannedTotals = useMemo(() => {
     const active = BUDGET_BASELINE_ITEMS.filter((item) => !item.isOptionalUsj || includeUsj);
     let php = 0;
@@ -140,11 +136,9 @@ export function BudgetView() {
       php,
       jpy: php / fxRate,
       onGroundJpy,
-      onGroundPhp: onGroundJpy * fxRate,
     };
   }, [fxRate, includeUsj, overrides]);
 
-  // Actual totals + burn rate
   const actualTotals = useMemo(() => {
     let totalJpy = 0;
     let totalPhp = 0;
@@ -157,15 +151,12 @@ export function BudgetView() {
     }
 
     const activeDays = uniqueDays.size;
-    const dailyBurnJpy = activeDays > 0 ? totalJpy / activeDays : 0;
-    const dailyBurnPhp = activeDays > 0 ? totalPhp / activeDays : 0;
-
     return {
       totalJpy,
       totalPhp,
       activeDays,
-      dailyBurnJpy,
-      dailyBurnPhp,
+      dailyBurnJpy: activeDays > 0 ? totalJpy / activeDays : 0,
+      dailyBurnPhp: activeDays > 0 ? totalPhp / activeDays : 0,
     };
   }, [expenses]);
 
@@ -205,8 +196,11 @@ export function BudgetView() {
     setInputCurrency('JPY');
     setAmountStr(String(amountJpy));
     setFormError(null);
-    loggerFormRef.current?.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'center' });
-    setTimeout(() => {
+    loggerFormRef.current?.scrollIntoView({
+      behavior: prefersReduced ? 'auto' : 'smooth',
+      block: 'center',
+    });
+    window.setTimeout(() => {
       titleInputRef.current?.focus();
     }, 180);
   };
@@ -247,15 +241,15 @@ export function BudgetView() {
   };
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-10">
       {/* Page Title */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight">
-            Budget & Expense Tracker
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
+            Budget & Expenses
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Convert Yen prices instantly, track your 13-day Kansai spending, and compare against official program costs.
+            Convert Yen prices, log daily spend, and track your 13-day Kansai budget.
           </p>
         </div>
 
@@ -264,78 +258,63 @@ export function BudgetView() {
           onClick={() => {
             if (!user) openAuthModal();
           }}
-          className="min-h-[44px] px-3.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-2 cursor-pointer"
+          className="btn-ghost !text-xs"
         >
-          <Cloud
-            className="w-4 h-4 shrink-0"
-            strokeWidth={2}
-            style={{
-              color:
-                syncStatus === 'synced'
-                  ? 'var(--accent-emerald)'
-                  : syncStatus === 'error'
-                    ? 'var(--accent-vermilion)'
-                    : 'var(--text-muted)',
-            }}
-          />
+          <Cloud className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
           <span>
             {user
               ? syncStatus === 'syncing'
-                ? 'Syncing expenses…'
+                ? 'Syncing…'
                 : 'Cloud synced'
               : 'Saved locally · Sign in to sync'}
           </span>
         </button>
       </div>
 
-      {/* Hero Bento: Asymmetrical 7 / 5 split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <div className="lg:col-span-7 flex flex-col">
-          <div className="flex-1">
-            <CurrencyConverterCard
-              fxRate={fxRate}
-              onChangeFxRate={setFxRate}
-              onPrefillExpense={handlePrefillExpense}
-            />
-          </div>
+      {/* Hero Bento: Converter (7) + Calm Spend Summary (5) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7">
+          <CurrencyConverterCard
+            fxRate={fxRate}
+            onChangeFxRate={setFxRate}
+            onPrefillExpense={handlePrefillExpense}
+          />
         </div>
 
-        {/* Live Spend & Daily Burn Summary Card */}
         <section
           aria-label="Trip Budget Summary and Daily Burn Rate"
-          className="lg:col-span-5 surface-card p-5 sm:p-6 flex flex-col justify-between gap-5 min-w-0"
+          className="lg:col-span-5 surface-card p-6 sm:p-7 flex flex-col justify-between gap-6 min-w-0"
         >
-          <div className="space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
-                  Trip Spend Summary
-                </h2>
-                <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                  {includeUsj ? 'Includes optional USJ Sunday' : 'Core program + Kansai pocket estimate'}
-                </p>
-              </div>
-              <Wallet className="w-5 h-5 text-[var(--accent-emerald)] shrink-0" strokeWidth={2} />
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                Spend Summary
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {includeUsj
+                  ? 'Includes optional USJ Sunday'
+                  : 'Core program + 13-day Kansai pocket budget'}
+              </p>
             </div>
 
-            {/* Primary totals */}
-            <div className="surface-subtle p-4 space-y-3">
+            <div className="space-y-3">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Projected Total
                 </span>
                 <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
                   {formatJpy(plannedTotals.jpy)}
                 </span>
               </div>
-              <div className="text-3xl font-bold font-mono-data tabular-nums text-[var(--text-primary)]">
+
+              <div className="text-3xl font-semibold font-mono-data tabular-nums text-[var(--text-primary)]">
                 {formatPhp(plannedTotals.php)}
               </div>
 
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between text-xs tabular-nums">
                   <span className="text-[var(--text-secondary)]">
-                    Logged:{' '}
+                    Logged{' '}
                     <strong className="font-mono-data text-[var(--text-primary)]">
                       {formatPhp(actualTotals.totalPhp)}
                     </strong>{' '}
@@ -343,68 +322,66 @@ export function BudgetView() {
                       ({formatJpy(actualTotals.totalJpy)})
                     </span>
                   </span>
-                  <span className="font-mono-data font-semibold text-[var(--accent-emerald)]">
+                  <span className="font-mono-data font-medium text-[var(--text-secondary)]">
                     {spentPct.toFixed(0)}%
                   </span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-200"
                     style={{
                       width: `${spentPct}%`,
                       backgroundColor:
                         remainingPhp < 0
-                          ? 'var(--accent-vermilion)'
-                          : 'var(--accent-emerald)',
+                          ? 'var(--accent-urgent)'
+                          : 'var(--ink-solid-bg)',
                     }}
                   />
                 </div>
               </div>
             </div>
 
-            {/* 2 Compact Metrics: Daily Burn + Remaining */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="surface-subtle p-3.5 min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                  <TrendingDown className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
-                  <span className="truncate">Daily Burn Rate</span>
-                </div>
-                <p className="text-base sm:text-lg font-bold font-mono-data tabular-nums text-[var(--text-primary)] mt-1">
+            <div className="grid grid-cols-2 gap-4 border-t border-[var(--border-subtle)] pt-4">
+              <div className="min-w-0">
+                <span className="text-xs text-[var(--text-muted)] block">
+                  Daily Burn Rate
+                </span>
+                <p className="text-lg font-semibold font-mono-data tabular-nums text-[var(--text-primary)] mt-0.5">
                   {actualTotals.activeDays > 0
                     ? formatJpy(actualTotals.dailyBurnJpy)
                     : '¥0'}
                 </p>
-                <p className="text-[11px] font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
+                <p className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
                   {actualTotals.activeDays > 0
                     ? `${formatPhp(actualTotals.dailyBurnPhp)}/day (${actualTotals.activeDays}d)`
                     : `Target ~${formatJpy(plannedTotals.onGroundJpy / 13)}/day`}
                 </p>
               </div>
 
-              <div className="surface-subtle p-3.5 min-w-0">
-                <span className="text-xs font-medium text-[var(--text-muted)] block truncate">
-                  {remainingPhp >= 0 ? 'Budget Remaining' : 'Over Planned'}
+              <div className="min-w-0">
+                <span className="text-xs text-[var(--text-muted)] block">
+                  {remainingPhp >= 0 ? 'Remaining' : 'Over Planned'}
                 </span>
                 <p
-                  className="text-base sm:text-lg font-bold font-mono-data tabular-nums mt-1"
+                  className="text-lg font-semibold font-mono-data tabular-nums mt-0.5"
                   style={{
                     color:
                       remainingPhp < 0
-                        ? 'var(--accent-vermilion)'
-                        : 'var(--accent-emerald)',
+                        ? 'var(--accent-urgent)'
+                        : 'var(--text-primary)',
                   }}
                 >
                   {formatPhp(Math.abs(remainingPhp))}
                 </p>
-                <p className="text-[11px] font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
-                  On-ground est: {formatJpy(plannedTotals.onGroundJpy)}
+                <p className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
+                  Pocket est. {formatJpy(plannedTotals.onGroundJpy)}
                 </p>
               </div>
             </div>
           </div>
 
-          <p className="text-xs text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-3">
-            Tip: Mandatory Setsunan campus commute (~¥10,000 for 9–10 days) is separate from the ¥85,000 Flywire fee.
+          <p className="text-xs text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-3.5 leading-relaxed">
+            Campus commute (~¥10,000 for 9–10 days) is paid separately from the ¥85,000 Flywire fee.
           </p>
         </section>
       </div>
@@ -412,35 +389,34 @@ export function BudgetView() {
       {/* Live Expense Logger CRUD */}
       <section
         aria-label="Live Expense Logger"
-        className="surface-card p-5 sm:p-6 space-y-5 min-w-0"
+        className="surface-card p-6 sm:p-7 space-y-5 min-w-0"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
               Expense Log
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5">
               Record pre-departure fees or Osaka purchases in JPY or PHP.
             </p>
           </div>
-          <span className="text-xs font-mono-data font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)] tabular-nums">
+          <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
             {expenses.length} {expenses.length === 1 ? 'entry' : 'entries'} ·{' '}
             {formatJpy(actualTotals.totalJpy)}
           </span>
         </div>
 
-        {/* Fast Entry Form */}
+        {/* Entry Form */}
         <form
           ref={loggerFormRef}
           onSubmit={handleSubmitExpense}
-          className="surface-subtle p-4 space-y-3.5"
+          className="surface-subtle p-4 sm:p-5 space-y-4"
         >
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-            {/* Item title */}
             <div className="md:col-span-5">
               <label
                 htmlFor="expense-title"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
               >
                 Item or Merchant
               </label>
@@ -453,22 +429,21 @@ export function BudgetView() {
                   setTitle(e.target.value);
                   if (formError) setFormError(null);
                 }}
-                placeholder="e.g., ICOCA top-up, Ichiran Ramen, Visa fee"
+                placeholder="e.g., ICOCA top-up, Ramen, Visa fee"
                 className="input-field !bg-[var(--bg-surface)]"
               />
             </div>
 
-            {/* Amount + Currency Switch */}
             <div className="md:col-span-4">
               <div className="flex items-center justify-between mb-1">
                 <label
                   htmlFor="expense-amount"
-                  className="text-xs font-semibold text-[var(--text-secondary)]"
+                  className="text-xs font-medium text-[var(--text-secondary)]"
                 >
                   Amount ({inputCurrency})
                 </label>
                 {previewJpy > 0 && (
-                  <span className="text-[11px] font-mono-data text-[var(--text-muted)] tabular-nums">
+                  <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
                     ≈ {inputCurrency === 'JPY' ? formatPhp(previewPhp) : formatJpy(previewJpy)}
                   </span>
                 )}
@@ -481,12 +456,12 @@ export function BudgetView() {
                       type="button"
                       onClick={() => setInputCurrency(curr)}
                       aria-pressed={inputCurrency === curr}
-                      className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] text-xs font-mono-data font-bold transition-colors cursor-pointer"
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] text-xs font-mono-data font-semibold transition-colors cursor-pointer"
                       style={
                         inputCurrency === curr
                           ? {
-                              backgroundColor: 'var(--accent-emerald-soft)',
-                              color: 'var(--accent-emerald)',
+                              backgroundColor: 'var(--bg-active)',
+                              color: 'var(--text-primary)',
                             }
                           : { color: 'var(--text-muted)' }
                       }
@@ -512,11 +487,10 @@ export function BudgetView() {
               </div>
             </div>
 
-            {/* Date */}
             <div className="md:col-span-3">
               <label
                 htmlFor="expense-date"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
               >
                 Date
               </label>
@@ -531,11 +505,10 @@ export function BudgetView() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            {/* Category */}
             <div className="md:col-span-4">
               <label
                 htmlFor="expense-category"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
               >
                 Category
               </label>
@@ -553,9 +526,8 @@ export function BudgetView() {
               </select>
             </div>
 
-            {/* Payment method pills */}
             <div className="md:col-span-8">
-              <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
+              <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 Payment Method
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -567,13 +539,13 @@ export function BudgetView() {
                       type="button"
                       onClick={() => setPaymentMethod(method)}
                       aria-pressed={active}
-                      className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-semibold transition-colors cursor-pointer"
+                      className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-medium transition-colors cursor-pointer"
                       style={
                         active
                           ? {
-                              backgroundColor: 'var(--accent-emerald-soft)',
-                              borderColor: 'var(--accent-emerald-border)',
-                              color: 'var(--accent-emerald)',
+                              backgroundColor: 'var(--bg-active)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--text-primary)',
                             }
                           : {
                               backgroundColor: 'var(--bg-surface)',
@@ -594,7 +566,7 @@ export function BudgetView() {
             <div className="md:col-span-9">
               <label
                 htmlFor="expense-note"
-                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
               >
                 Note (optional)
               </label>
@@ -609,22 +581,15 @@ export function BudgetView() {
             </div>
 
             <div className="md:col-span-3">
-              <button
-                type="submit"
-                className={
-                  justLogged
-                    ? 'btn-emerald w-full'
-                    : 'btn-primary w-full'
-                }
-              >
+              <button type="submit" className="btn-primary w-full">
                 {justLogged ? (
                   <>
-                    <Check className="w-4 h-4" strokeWidth={2.4} />
+                    <Check className="w-4 h-4" strokeWidth={2.2} />
                     <span>Logged</span>
                   </>
                 ) : (
                   <>
-                    <Plus className="w-4 h-4" strokeWidth={2.2} />
+                    <Plus className="w-4 h-4" strokeWidth={2} />
                     <span>Add Expense</span>
                   </>
                 )}
@@ -635,17 +600,17 @@ export function BudgetView() {
           {formError && (
             <p
               role="alert"
-              className="text-xs font-semibold"
-              style={{ color: 'var(--accent-vermilion)' }}
+              className="text-xs font-medium"
+              style={{ color: 'var(--accent-urgent)' }}
             >
               {formError}
             </p>
           )}
         </form>
 
-        {/* Category Filter Pills */}
+        {/* Quiet Neutral Category Filter Tabs */}
         <div
-          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
           role="tablist"
           aria-label="Filter logged expenses by category"
         >
@@ -662,23 +627,23 @@ export function BudgetView() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilterCategory(cat)}
-                className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
+                className="min-h-[44px] px-3.5 rounded-[10px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
                 style={
                   active
                     ? {
-                        backgroundColor: 'var(--accent-emerald-soft)',
-                        borderColor: 'var(--accent-emerald-border)',
-                        color: 'var(--accent-emerald)',
+                        backgroundColor: 'var(--bg-active)',
+                        color: 'var(--text-primary)',
                       }
                     : {
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-default)',
+                        backgroundColor: 'transparent',
                         color: 'var(--text-secondary)',
                       }
                 }
               >
                 <span>{cat}</span>
-                <span className="font-mono-data tabular-nums opacity-75">({count})</span>
+                <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
+                  {count}
+                </span>
               </button>
             );
           })}
@@ -686,16 +651,16 @@ export function BudgetView() {
 
         {/* Expense Items List */}
         {filteredExpenses.length === 0 ? (
-          <div className="surface-subtle p-6 text-center space-y-3">
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
+          <div className="border-t border-[var(--border-subtle)] pt-6 pb-2 text-center space-y-3">
+            <p className="text-sm font-medium text-[var(--text-primary)]">
               {expenses.length === 0
                 ? 'No expenses logged yet'
-                : `No expenses logged under ${filterCategory}`}
+                : `No entries under ${filterCategory}`}
             </p>
             <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
               {expenses.length === 0
-                ? 'Add a purchase above or tap a common Osaka item below to start tracking your daily spend.'
-                : 'Switch back to All categories or log a new item in this category above.'}
+                ? 'Log a purchase above or start with a common Osaka expense.'
+                : 'Select All categories or record an entry above.'}
             </p>
             {expenses.length === 0 && (
               <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -713,11 +678,12 @@ export function BudgetView() {
                         paymentMethod: tpl.paymentMethod,
                       })
                     }
-                    className="btn-secondary !text-xs !px-3"
+                    className="btn-secondary !text-xs !px-3.5"
                   >
-                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span>
-                      {tpl.title} ({formatJpy(tpl.amountJpy)})
+                    <Plus className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={2} />
+                    <span>{tpl.title}</span>
+                    <span className="font-mono-data text-[var(--text-muted)]">
+                      {formatJpy(tpl.amountJpy)}
                     </span>
                   </button>
                 ))}
@@ -725,7 +691,7 @@ export function BudgetView() {
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-[var(--border-subtle)]">
+          <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
             <AnimatePresence initial={false}>
               {filteredExpenses.map((exp) => {
                 const phpEq = exp.amountJpy * exp.fxRate;
@@ -733,32 +699,22 @@ export function BudgetView() {
                   <motion.li
                     key={exp.id}
                     layout={!prefersReduced}
-                    initial={prefersReduced ? false : { opacity: 0, y: -6 }}
+                    initial={prefersReduced ? false : { opacity: 0, y: -4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -12 }}
-                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="py-3 flex items-center justify-between gap-3"
+                    exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: -8 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="py-3.5 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: CATEGORY_COLOR_MAP[exp.category] }}
-                          aria-hidden="true"
-                        />
-                        <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                          {exp.title}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--text-muted)] mt-1 pl-4">
-                        <span>{exp.category}</span>
-                        <span>·</span>
-                        <span>{exp.paymentMethod}</span>
-                        <span>·</span>
+                      <p className="text-sm font-medium text-[var(--text-primary)] truncate">
+                        {exp.title}
+                      </p>
+                      <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                        {exp.category} · {exp.paymentMethod} ·{' '}
                         <span className="font-mono-data tabular-nums">{exp.spentDate}</span>
-                      </div>
+                      </p>
                       {exp.notes && (
-                        <p className="text-xs text-[var(--text-secondary)] mt-0.5 pl-4">
+                        <p className="text-xs text-[var(--text-secondary)] mt-1">
                           {exp.notes}
                         </p>
                       )}
@@ -766,10 +722,10 @@ export function BudgetView() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="text-right tabular-nums">
-                        <div className="text-sm font-mono-data font-bold text-[var(--text-primary)]">
+                        <div className="text-sm font-mono-data font-semibold text-[var(--text-primary)]">
                           {formatJpy(exp.amountJpy)}
                         </div>
-                        <div className="text-[11px] font-mono-data text-[var(--text-muted)]">
+                        <div className="text-xs font-mono-data text-[var(--text-muted)]">
                           {formatPhp(phpEq)}
                         </div>
                       </div>
@@ -777,9 +733,9 @@ export function BudgetView() {
                         type="button"
                         onClick={() => deleteExpense(exp.id)}
                         aria-label={`Delete expense ${exp.title}`}
-                        className="min-h-[44px] min-w-[44px] rounded-[10px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-vermilion)] hover:bg-[var(--accent-vermilion-soft)] transition-colors cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-urgent)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
                       >
-                        <Trash2 className="w-4 h-4" strokeWidth={2} />
+                        <Trash2 className="w-4 h-4" strokeWidth={1.9} />
                       </button>
                     </div>
                   </motion.li>
@@ -790,7 +746,7 @@ export function BudgetView() {
         )}
       </section>
 
-      {/* Projected vs Actual Breakdown */}
+      {/* Collapsible Projected Baseline */}
       <BudgetBreakdownSection
         fxRate={fxRate}
         includeUsj={includeUsj}
@@ -801,60 +757,59 @@ export function BudgetView() {
         expenses={expenses}
       />
 
-      {/* Cash, 7-Bank ATM & ICOCA Strategy Card */}
+      {/* Collapsible Cash, 7-Bank ATM & ICOCA Guide */}
       <section
         aria-label="Cash, 7-Bank ATM, and ICOCA Strategy"
-        className="surface-card p-5 sm:p-6 space-y-4 min-w-0"
+        className="surface-card p-6 min-w-0"
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
-              Cash, 7-Bank ATM & ICOCA Strategy
-            </h2>
-            <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-              Practical Osaka payment playbook for PH debit cards, Yen cash, and daily Keihan rail passes.
-            </p>
-          </div>
-          <Landmark className="w-5 h-5 text-[var(--accent-emerald)] shrink-0" strokeWidth={2} />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {MONEY_STRATEGY_TIPS.map((tip) => (
-            <div key={tip.title} className="surface-subtle p-4 space-y-1">
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">{tip.title}</h3>
-              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                {tip.detail}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        <div
-          className="rounded-[10px] border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          style={{
-            backgroundColor: 'var(--accent-emerald-soft)',
-            borderColor: 'var(--accent-emerald-border)',
-          }}
+        <button
+          type="button"
+          onClick={() => setStrategyOpen((v) => !v)}
+          aria-expanded={strategyOpen}
+          className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
         >
-          <div className="flex items-start gap-2.5 min-w-0">
-            <CreditCard
-              className="w-4 h-4 mt-0.5 shrink-0"
-              strokeWidth={2}
-              style={{ color: 'var(--accent-emerald)' }}
+          <div className="flex items-start gap-3 min-w-0">
+            <Landmark
+              className="w-4 h-4 mt-1 text-[var(--text-muted)] shrink-0"
+              strokeWidth={1.9}
             />
             <div className="min-w-0">
-              <h3
-                className="text-xs font-bold"
-                style={{ color: 'var(--accent-emerald)' }}
-              >
+              <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
+                Cash, 7-Bank ATM & ICOCA Guide
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Starter ¥15k–¥20k cash · 7-Eleven ATMs (GCash/GoTyme/Maya/Wise) · ~¥22,800 ICOCA load
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+              strategyOpen ? 'rotate-180' : ''
+            }`}
+            strokeWidth={2}
+          />
+        </button>
+
+        {strategyOpen && (
+          <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {MONEY_STRATEGY_TIPS.map((tip) => (
+              <div key={tip.title} className="py-3 first:pt-0">
+                <h3 className="text-sm font-medium text-[var(--text-primary)]">{tip.title}</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                  {tip.detail}
+                </p>
+              </div>
+            ))}
+            <div className="pt-3">
+              <h3 className="text-sm font-medium text-[var(--text-primary)]">
                 ICOCA / Welcome Suica Load Plan (~¥22,800 Total)
               </h3>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                Start with <span className="font-mono-data font-semibold text-[var(--text-primary)]">¥3,000–¥5,000</span> at KIX. Top up via Apple Wallet (iPhone) or cash at Keihan Noe / Lawson machines (Android) for 9–10 campus days (<span className="font-mono-data">~¥10,000</span>) + Kansai free time (<span className="font-mono-data">~¥10,000</span>).
+                Start with <span className="font-mono-data text-[var(--text-primary)]">¥3,000–¥5,000</span> at KIX. Top up via Apple Wallet (iPhone) or cash at Keihan Noe / Lawson machines (Android) for 9–10 campus days (<span className="font-mono-data">~¥10,000</span>) and Kansai free time (<span className="font-mono-data">~¥10,000</span>).
               </p>
             </div>
           </div>
-        </div>
+        )}
       </section>
     </div>
   );

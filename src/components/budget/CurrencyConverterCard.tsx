@@ -5,18 +5,15 @@ import { PROGRAM_INFO } from '../../data/tripData';
 interface QuickChip {
   jpy: number;
   label: string;
-  sub: string;
-  taxFree?: boolean;
+  hint: string;
 }
 
 const QUICK_CHIPS: QuickChip[] = [
-  { jpy: 100, label: '¥100', sub: '100-yen shop' },
-  { jpy: 500, label: '¥500', sub: 'One-way rail' },
-  { jpy: 1000, label: '¥1,000', sub: 'Ramen / lunch' },
-  { jpy: 2500, label: '¥2,500', sub: 'Daily meals' },
-  { jpy: 5500, label: '¥5,500', sub: 'Tax-Free!', taxFree: true },
-  { jpy: 10000, label: '¥10,000', sub: 'Campus transit' },
-  { jpy: 85000, label: '¥85,000', sub: 'Program fee' },
+  { jpy: 500, label: '¥500', hint: 'Transit' },
+  { jpy: 1000, label: '¥1,000', hint: 'Meal' },
+  { jpy: 2500, label: '¥2,500', hint: 'Daily food' },
+  { jpy: 5500, label: '¥5,500', hint: 'Tax-Free' },
+  { jpy: 85000, label: '¥85,000', hint: 'Program fee' },
 ];
 
 const TAX_FREE_THRESHOLD_JPY = 5500;
@@ -120,20 +117,19 @@ export function CurrencyConverterCard({
   return (
     <section
       aria-label="Instant JPY to PHP Converter"
-      className="surface-card p-5 sm:p-6 flex flex-col justify-between gap-5 min-w-0"
+      className="surface-card p-6 sm:p-7 flex flex-col justify-between gap-6 min-w-0 h-full"
     >
-      {/* Top row: Title + Editable Exchange Rate */}
+      {/* Header + Editable Exchange Rate */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] tracking-tight">
+          <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
             JPY ⇄ PHP Converter
           </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            Instant two-way Osaka price check with Japan 10% Tax-Free math.
+            Instant Osaka price check with 10% Tax-Free math.
           </p>
         </div>
 
-        {/* Editable FX rate pill */}
         <div className="flex items-center gap-1.5 shrink-0">
           {rateEditing ? (
             <form
@@ -162,7 +158,7 @@ export function CurrencyConverterCard({
               <button
                 type="submit"
                 aria-label="Save exchange rate"
-                className="btn-emerald !min-w-[44px] !px-2.5"
+                className="btn-primary !min-w-[44px] !px-2.5"
               >
                 <Check className="w-4 h-4" strokeWidth={2.2} />
               </button>
@@ -174,10 +170,10 @@ export function CurrencyConverterCard({
                 setRateDraft(fxRate.toFixed(2));
                 setRateEditing(true);
               }}
-              className="min-h-[44px] px-3 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+              className="btn-ghost !text-xs !px-3"
               aria-label={`Edit exchange rate, currently 1 JPY equals ${fxRate.toFixed(2)} PHP`}
             >
-              <span>Rate</span>
+              <span className="text-[var(--text-muted)]">Rate</span>
               <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
                 ¥1 = ₱{fxRate.toFixed(2)}
               </span>
@@ -190,7 +186,7 @@ export function CurrencyConverterCard({
               onClick={() => onChangeFxRate(PROGRAM_INFO.defaultFxRate)}
               aria-label="Reset exchange rate to default 0.39"
               title="Reset to default ₱0.39"
-              className="min-h-[44px] min-w-[44px] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer transition-colors"
+              className="min-h-[44px] min-w-[44px] rounded-[8px] hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
             >
               <RotateCcw className="w-4 h-4" strokeWidth={2} />
             </button>
@@ -199,20 +195,20 @@ export function CurrencyConverterCard({
       </div>
 
       {/* Bidirectional Input Pair */}
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-2.5">
-        <div className="surface-subtle p-3.5 focus-within:border-[var(--accent-emerald)] transition-colors min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-1">
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-3">
+        <div className="surface-subtle px-4 py-3 focus-within:border-[var(--border-strong)] transition-colors min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-0.5">
             <label
               htmlFor="converter-jpy"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
+              className="text-xs font-medium text-[var(--text-secondary)]"
             >
-              Japanese Yen (JPY)
+              Japanese Yen
             </label>
             <span className="font-jp text-xs text-[var(--text-muted)]">日本円</span>
           </div>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-center gap-1.5">
             <span
-              className="font-mono-data text-xl sm:text-2xl font-semibold text-[var(--text-muted)] select-none"
+              className="font-mono-data text-xl sm:text-2xl font-medium text-[var(--text-muted)] select-none"
               aria-hidden="true"
             >
               ¥
@@ -224,33 +220,32 @@ export function CurrencyConverterCard({
               value={displayJpy}
               onChange={(e) => handleJpyChange(e.target.value)}
               placeholder="0"
-              className="w-full min-w-0 min-h-[44px] bg-transparent border-0 p-0 text-2xl sm:text-3xl font-bold font-mono-data tabular-nums text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
+              className="w-full min-w-0 min-h-[44px] bg-transparent border-0 p-0 text-2xl sm:text-3xl font-semibold font-mono-data tabular-nums text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
             />
           </div>
         </div>
 
         <div className="flex justify-center">
-          <div
-            className="w-9 h-9 rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)]"
+          <ArrowLeftRight
+            className="w-4 h-4 text-[var(--text-muted)] sm:rotate-0 rotate-90"
+            strokeWidth={1.9}
             aria-hidden="true"
-          >
-            <ArrowLeftRight className="w-4 h-4 sm:rotate-0 rotate-90" strokeWidth={2} />
-          </div>
+          />
         </div>
 
-        <div className="surface-subtle p-3.5 focus-within:border-[var(--accent-emerald)] transition-colors min-w-0">
-          <div className="flex items-center justify-between gap-2 mb-1">
+        <div className="surface-subtle px-4 py-3 focus-within:border-[var(--border-strong)] transition-colors min-w-0">
+          <div className="flex items-center justify-between gap-2 mb-0.5">
             <label
               htmlFor="converter-php"
-              className="text-xs font-semibold text-[var(--text-secondary)]"
+              className="text-xs font-medium text-[var(--text-secondary)]"
             >
-              Philippine Peso (PHP)
+              Philippine Peso
             </label>
-            <span className="text-xs text-[var(--text-muted)]">Est.</span>
+            <span className="text-xs text-[var(--text-muted)]">PHP</span>
           </div>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-center gap-1.5">
             <span
-              className="font-mono-data text-xl sm:text-2xl font-semibold text-[var(--text-muted)] select-none"
+              className="font-mono-data text-xl sm:text-2xl font-medium text-[var(--text-muted)] select-none"
               aria-hidden="true"
             >
               ₱
@@ -262,122 +257,91 @@ export function CurrencyConverterCard({
               value={displayPhp}
               onChange={(e) => handlePhpChange(e.target.value)}
               placeholder="0"
-              className="w-full min-w-0 min-h-[44px] bg-transparent border-0 p-0 text-2xl sm:text-3xl font-bold font-mono-data tabular-nums text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
+              className="w-full min-w-0 min-h-[44px] bg-transparent border-0 p-0 text-2xl sm:text-3xl font-semibold font-mono-data tabular-nums text-[var(--text-primary)] focus:outline-none placeholder:text-[var(--text-muted)]"
             />
           </div>
         </div>
       </div>
 
-      {/* Quick Tap Chips */}
-      <div>
-        <p className="text-xs font-medium text-[var(--text-muted)] mb-2">Quick amounts</p>
-        <div className="flex flex-wrap gap-2">
-          {QUICK_CHIPS.map((chip) => {
-            const isSelected = Math.round(numericJpy) === chip.jpy;
-            return (
-              <button
-                key={chip.jpy}
-                type="button"
-                onClick={() => handleChipClick(chip.jpy)}
-                aria-pressed={isSelected}
-                className="min-h-[44px] px-3 py-1.5 rounded-[10px] border text-left transition-colors cursor-pointer flex flex-col justify-center"
-                style={
-                  isSelected
-                    ? {
-                        backgroundColor: 'var(--accent-emerald-soft)',
-                        borderColor: 'var(--accent-emerald-border)',
-                        color: 'var(--accent-emerald)',
-                      }
-                    : chip.taxFree
-                      ? {
-                          backgroundColor: 'var(--bg-subtle)',
-                          borderColor: 'var(--accent-emerald-border)',
-                          color: 'var(--text-primary)',
-                        }
-                      : {
-                          backgroundColor: 'var(--bg-subtle)',
-                          borderColor: 'var(--border-default)',
-                          color: 'var(--text-primary)',
-                        }
-                }
-              >
-                <span className="text-xs font-mono-data font-bold tabular-nums leading-tight">
-                  {chip.label}
-                </span>
-                <span
-                  className="text-[11px] leading-tight mt-0.5"
-                  style={{
-                    color: isSelected
-                      ? 'var(--accent-emerald)'
-                      : chip.taxFree
-                        ? 'var(--accent-emerald)'
-                        : 'var(--text-muted)',
-                  }}
-                >
-                  {chip.sub}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      {/* 5 Calm Monochrome Quick Chips */}
+      <div className="flex flex-wrap gap-2">
+        {QUICK_CHIPS.map((chip) => {
+          const isSelected = Math.round(numericJpy) === chip.jpy;
+          return (
+            <button
+              key={chip.jpy}
+              type="button"
+              onClick={() => handleChipClick(chip.jpy)}
+              aria-pressed={isSelected}
+              className="min-h-[44px] px-3.5 py-1.5 rounded-[10px] border text-left transition-colors cursor-pointer flex items-baseline gap-2"
+              style={
+                isSelected
+                  ? {
+                      backgroundColor: 'var(--bg-active)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }
+                  : {
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: 'transparent',
+                      color: 'var(--text-secondary)',
+                    }
+              }
+            >
+              <span className="text-xs font-mono-data font-semibold tabular-nums text-[var(--text-primary)]">
+                {chip.label}
+              </span>
+              <span className="text-xs text-[var(--text-muted)]">{chip.hint}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Tax-Free 10% Savings Preview + Quick Log CTA */}
-      <div
-        className="rounded-[10px] border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        style={
-          isTaxFreeEligible
-            ? {
-                backgroundColor: 'var(--accent-emerald-soft)',
-                borderColor: 'var(--accent-emerald-border)',
-              }
-            : {
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-subtle)',
-              }
-        }
-      >
+      {/* Calm Neutral Tax-Free Strip + Quick Log Action */}
+      <div className="surface-subtle px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <Receipt
-            className="w-4 h-4 mt-0.5 shrink-0"
-            strokeWidth={2}
-            style={{
-              color: isTaxFreeEligible ? 'var(--accent-emerald)' : 'var(--text-muted)',
-            }}
-          />
-          <div className="min-w-0">
+          {isTaxFreeEligible ? (
+            <Check
+              className="w-4 h-4 mt-0.5 shrink-0"
+              strokeWidth={2.2}
+              style={{ color: 'var(--accent-done)' }}
+            />
+          ) : (
+            <Receipt
+              className="w-4 h-4 mt-0.5 shrink-0 text-[var(--text-muted)]"
+              strokeWidth={1.9}
+            />
+          )}
+          <div className="min-w-0 text-xs leading-relaxed">
             {isTaxFreeEligible ? (
               <>
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span
-                    className="text-xs font-bold"
-                    style={{ color: 'var(--accent-emerald)' }}
-                  >
-                    10% Tax-Free Eligible
-                  </span>
-                  <span className="text-xs font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
-                    Pay {formatJpy(taxFreeNetJpy)} ({formatPhp(taxFreeNetJpy * fxRate)})
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                  Saves{' '}
-                  <strong className="font-mono-data text-[var(--text-primary)]">
-                    {formatJpy(taxFreeSavingsJpy)} ({formatPhp(taxFreeSavingsPhp)})
-                  </strong>{' '}
-                  in Japan consumption tax — show physical passport at checkout.
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Tax-Free eligible
+                </span>
+                <span className="text-[var(--text-muted)]"> · </span>
+                <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
+                  Save {formatJpy(taxFreeSavingsJpy)} ({formatPhp(taxFreeSavingsPhp)})
+                </span>
+                <p className="text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                  Net price{' '}
+                  <span className="font-mono-data text-[var(--text-primary)]">
+                    {formatJpy(taxFreeNetJpy)} ({formatPhp(taxFreeNetJpy * fxRate)})
+                  </span>{' '}
+                  with physical passport at checkout.
                 </p>
               </>
             ) : (
               <>
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  Tax-Free starts at ¥5,500 ({formatPhp(TAX_FREE_THRESHOLD_JPY * fxRate)})
+                <span className="font-medium text-[var(--text-primary)]">
+                  Tax-Free starts at{' '}
+                  <span className="font-mono-data tabular-nums">¥5,500</span>
                 </span>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                <p className="text-[var(--text-secondary)] mt-0.5 tabular-nums">
                   Add{' '}
-                  <span className="font-mono-data font-semibold text-[var(--text-primary)]">
+                  <span className="font-mono-data text-[var(--text-primary)]">
                     {formatJpy(remainingForTaxFree)}
                   </span>{' '}
-                  more in one store to unlock 10% Tax-Free at Don Quijote, Uniqlo, or Yodobashi.
+                  in one store to unlock 10% off at Don Quijote, Uniqlo, or Yodobashi.
                 </p>
               </>
             )}
@@ -388,9 +352,9 @@ export function CurrencyConverterCard({
           <button
             type="button"
             onClick={() => onPrefillExpense(Math.round(numericJpy))}
-            className="btn-secondary shrink-0 !text-xs !px-3"
+            className="btn-secondary shrink-0 !text-xs !px-3.5"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
+            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
             <span>Log {formatJpy(numericJpy)}</span>
           </button>
         )}

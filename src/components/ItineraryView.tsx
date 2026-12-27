@@ -2,21 +2,12 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
-  CalendarDays,
+  ArrowRight,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  Compass,
   ExternalLink,
-  GraduationCap,
-  MapPin,
-  PlaneLanding,
-  PlaneTakeoff,
-  StickyNote,
   ThermometerSnowflake,
-  TrainFront,
-  Users,
-  Wallet,
 } from 'lucide-react';
 import {
   ITINERARY_DAYS,
@@ -33,101 +24,35 @@ interface ItineraryViewProps {
   onNavigateTab?: (tab: AppTab, subTab?: ToolkitSubTab) => void;
 }
 
-type DayCategoryMeta = {
-  label: string;
-  dotColor: string;
-  badgeClass: string;
-};
-
-function getDayCategoryMeta(dayType: ItineraryDay['dayType']): DayCategoryMeta {
+function getDayCategoryLabel(dayType: ItineraryDay['dayType']): string {
   switch (dayType) {
     case 'field-trip':
-      return {
-        label: 'Official Field Trip',
-        dotColor: 'var(--accent-vermilion)',
-        badgeClass:
-          'bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] border-[var(--accent-vermilion-border)]',
-      };
+      return 'Official Field Trip';
     case 'culture':
-      return {
-        label: 'Cultural Event',
-        dotColor: 'var(--accent-amber)',
-        badgeClass:
-          'bg-[var(--accent-amber-soft)] text-[var(--accent-amber)] border-[var(--accent-amber-border)]',
-      };
+      return 'Cultural Event';
     case 'graduation':
-      return {
-        label: 'Presentation & Farewell',
-        dotColor: 'var(--accent-vermilion)',
-        badgeClass:
-          'bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] border-[var(--accent-vermilion-border)]',
-      };
+      return 'Presentation & Farewell';
     case 'free-day':
-      return {
-        label: 'Full Free Day',
-        dotColor: 'var(--accent-emerald)',
-        badgeClass:
-          'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] border-[var(--accent-emerald-border)]',
-      };
+      return 'Full Free Day';
     case 'class':
-      return {
-        label: 'Campus Class Day',
-        dotColor: 'var(--accent-jr-blue)',
-        badgeClass:
-          'bg-[var(--accent-jr-blue-soft)] text-[var(--accent-jr-blue)] border-[var(--accent-jr-blue-border)]',
-      };
+      return 'Campus Classes';
     case 'arrival':
-      return {
-        label: 'Arrival Day',
-        dotColor: 'var(--accent-emerald)',
-        badgeClass:
-          'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] border-[var(--accent-emerald-border)]',
-      };
+      return 'Arrival';
     case 'departure':
-      return {
-        label: 'Departure Day',
-        dotColor: 'var(--text-muted)',
-        badgeClass:
-          'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-default)]',
-      };
+      return 'Departure';
   }
 }
 
-function getSessionKindBadge(kind: OfficialSession['kind']): {
-  label: string;
-  className: string;
-} {
+function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
   switch (kind) {
-    case 'academic':
-      return {
-        label: 'Class',
-        className:
-          'bg-[var(--accent-jr-blue-soft)] text-[var(--accent-jr-blue)] border-[var(--accent-jr-blue-border)]',
-      };
     case 'trip':
-      return {
-        label: 'Field Trip',
-        className:
-          'bg-[var(--accent-vermilion-soft)] text-[var(--accent-vermilion)] border-[var(--accent-vermilion-border)]',
-      };
+      return 'Field Trip';
     case 'culture':
-      return {
-        label: 'Culture',
-        className:
-          'bg-[var(--accent-amber-soft)] text-[var(--accent-amber)] border-[var(--accent-amber-border)]',
-      };
+      return 'Culture';
     case 'event':
-      return {
-        label: 'Program Event',
-        className:
-          'bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] border-[var(--accent-emerald-border)]',
-      };
+      return 'Program Event';
     default:
-      return {
-        label: 'Schedule',
-        className:
-          'bg-[var(--bg-subtle)] text-[var(--text-muted)] border-[var(--border-default)]',
-      };
+      return null;
   }
 }
 
@@ -136,8 +61,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const { dayNotes, pollVotes, fxRate } = useTripStore();
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+  const [pollExpandedElsewhere, setPollExpandedElsewhere] = useState(false);
+
   const selectedDay = ITINERARY_DAYS[selectedDayIndex] ?? ITINERARY_DAYS[0];
-  const dayMeta = getDayCategoryMeta(selectedDay.dayType);
+  const dayCategoryLabel = getDayCategoryLabel(selectedDay.dayType);
 
   const notesCountByDate = useMemo(() => {
     const map: Record<string, number> = {};
@@ -166,16 +93,23 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
     selectedDay.weatherTip?.toUpperCase().includes('CRITICAL')
   );
 
+  const baseLabel =
+    selectedDay.dayType === 'field-trip'
+      ? 'Setsunan Field Excursion'
+      : selectedDay.campusDay
+        ? 'Setsunan Neyagawa'
+        : 'Osaka / Kansai';
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
             13-Day Program Schedule
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            Sun Jan 17 – Fri Jan 29, 2027 · Official Setsunan classes, field trips, and Kansai free-time plans.
+            Jan 17 – Jan 29, 2027 · Official Setsunan timetable, excursions, and Kansai afternoons.
           </p>
         </div>
 
@@ -183,22 +117,13 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
           <button
             type="button"
             onClick={handleJumpToFreeDay}
-            className={`min-h-[44px] px-3.5 rounded-[10px] text-xs font-semibold border inline-flex items-center gap-2 transition-colors cursor-pointer ${
-              selectedDay.hasFreeDayPoll
-                ? 'bg-[var(--btn-emerald-bg)] text-white border-transparent'
-                : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-default)] hover:border-[var(--border-strong)]'
-            }`}
+            className={
+              selectedDay.hasFreeDayPoll ? 'btn-primary' : 'btn-secondary'
+            }
           >
-            <Users className="w-4 h-4" strokeWidth={2} />
-            Sun Jan 24 Poll
-            <span
-              className={`font-mono-data text-[11px] px-1.5 py-0.5 rounded-[6px] tabular-nums ${
-                selectedDay.hasFreeDayPoll
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
-              }`}
-            >
-              {pollVotes.length}
+            <span>Sun Jan 24 Poll</span>
+            <span className="font-mono-data text-xs opacity-75 tabular-nums">
+              ({pollVotes.length})
             </span>
           </button>
 
@@ -210,10 +135,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               aria-label="Previous trip day"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
             </button>
-            <span className="font-mono-data text-xs font-semibold px-2.5 text-[var(--text-secondary)] border-x border-[var(--border-subtle)] tabular-nums">
-              D{String(selectedDay.dayNumber).padStart(2, '0')} / 13
+            <span className="font-mono-data text-xs font-medium px-3 text-[var(--text-secondary)] border-x border-[var(--border-subtle)] tabular-nums">
+              {String(selectedDay.dayNumber).padStart(2, '0')} / 13
             </span>
             <button
               type="button"
@@ -222,42 +147,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               aria-label="Next trip day"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
             >
-              <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+              <ChevronRight className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Category Color Legend Strip */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--text-secondary)]">
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-full"
-            style={{ backgroundColor: 'var(--accent-jr-blue)' }}
-          />
-          Campus Class
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-full"
-            style={{ backgroundColor: 'var(--accent-vermilion)' }}
-          />
-          Field Trip / Graduation (Uji Jan 21 · Awaji Jan 26 · Farewell Jan 28)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-full"
-            style={{ backgroundColor: 'var(--accent-amber)' }}
-          />
-          Cultural Event (Welcome · Takoyaki · Wadaiko)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span
-            className="w-2.5 h-2.5 rounded-full"
-            style={{ backgroundColor: 'var(--accent-emerald)' }}
-          />
-          Full Free Day (Sun Jan 24)
-        </span>
       </div>
 
       {/* Mobile & Tablet Horizontal 13-Day Date Rail */}
@@ -269,7 +162,6 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         >
           {ITINERARY_DAYS.map((day, idx) => {
             const active = idx === selectedDayIndex;
-            const meta = getDayCategoryMeta(day.dayType);
             const noteCount = notesCountByDate[day.dateIso] ?? 0;
 
             return (
@@ -279,71 +171,61 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSelectedDayIndex(idx)}
-                className={`shrink-0 min-h-[64px] min-w-[76px] px-3 py-2 rounded-[12px] border text-left transition-colors flex flex-col justify-between cursor-pointer ${
+                className={`shrink-0 min-h-[60px] min-w-[74px] px-3 py-2 rounded-[10px] border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                   active
-                    ? 'bg-[var(--btn-emerald-bg)] text-white border-transparent'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-default)] hover:border-[var(--border-strong)]'
+                    ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-default)] hover:bg-[var(--bg-subtle)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 w-full">
                   <span
-                    className={`font-mono-data text-[10px] font-semibold uppercase ${
-                      active ? 'text-white/80' : 'text-[var(--text-muted)]'
+                    className={`text-[11px] font-medium ${
+                      active ? 'opacity-75' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {day.weekday}
                   </span>
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor: active ? '#ffffff' : meta.dotColor,
-                    }}
-                  />
-                </div>
-                <div className="flex items-baseline justify-between gap-1.5 mt-1">
-                  <span className="font-mono-data text-sm font-bold tabular-nums">
-                    {day.shortDate.replace('Jan ', '1/')}
-                  </span>
                   {noteCount > 0 && (
-                    <span
-                      className={`font-mono-data text-[10px] font-bold tabular-nums ${
-                        active ? 'text-white/90' : 'text-[var(--accent-emerald)]'
-                      }`}
-                    >
-                      +{noteCount}
+                    <span className="font-mono-data text-[10px] opacity-80 tabular-nums">
+                      ·{noteCount}
                     </span>
                   )}
                 </div>
+                <span className="font-mono-data text-sm font-semibold tabular-nums mt-1">
+                  {day.shortDate.replace('Jan ', 'Jan ')}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Main Split Workspace: Vertical Sticky Rail (lg+) + Detailed Day Canvas */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Main Split Workspace: Quiet Vertical Sticky Rail (lg+) + Spacious Day Canvas */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Desktop Vertical 13-Day Rail */}
         <aside
           aria-label="13-day schedule navigation"
-          className="hidden lg:block lg:col-span-4 xl:col-span-3 surface-card p-2.5 sticky top-20"
+          className="hidden lg:block lg:col-span-4 xl:col-span-3 surface-card p-2 sticky top-20"
         >
-          <div role="tablist" aria-orientation="vertical" className="space-y-1">
+          <div role="tablist" aria-orientation="vertical" className="space-y-0.5">
             {ITINERARY_DAYS.map((day, idx) => {
               const active = idx === selectedDayIndex;
-              const meta = getDayCategoryMeta(day.dayType);
               const noteCount = notesCountByDate[day.dateIso] ?? 0;
               const showWeekHeader = idx === 0 || day.dayNumber === 9;
+              const subLabel = getDayCategoryLabel(day.dayType);
 
               return (
                 <div key={day.dateIso}>
                   {showWeekHeader && (
                     <div
-                      className={`px-2.5 pb-1.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] ${
-                        idx === 0 ? 'pt-1' : 'pt-3 mt-1.5 border-t border-[var(--border-subtle)]'
+                      className={`px-3 pb-1.5 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)] ${
+                        idx === 0
+                          ? 'pt-1.5'
+                          : 'pt-3.5 mt-2 border-t border-[var(--border-subtle)]'
                       }`}
                     >
                       <span>Week {day.week}</span>
-                      <span className="font-mono-data font-medium">
+                      <span className="font-mono-data tabular-nums">
                         {day.week === 1 ? 'Jan 17–24' : 'Jan 25–29'}
                       </span>
                     </div>
@@ -353,53 +235,50 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                     role="tab"
                     aria-selected={active}
                     onClick={() => setSelectedDayIndex(idx)}
-                    className={`w-full min-h-[48px] px-2.5 py-2 rounded-[10px] text-left transition-colors flex items-center gap-2.5 cursor-pointer border ${
+                    className={`relative w-full min-h-[48px] px-3 py-2 rounded-[10px] text-left transition-colors flex items-center gap-3 cursor-pointer ${
                       active
-                        ? 'bg-[var(--accent-emerald-soft)] border-[var(--accent-emerald-border)] text-[var(--text-primary)]'
-                        : 'bg-transparent border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                        : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
+                    {/* Crisp 2px neutral left indicator on active row */}
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2.5 bottom-2.5 w-[2px] rounded-full bg-[var(--text-primary)]"
+                      />
+                    )}
+
                     <div
-                      className={`w-10 shrink-0 rounded-[8px] py-1 text-center border ${
+                      className={`w-10 shrink-0 rounded-[8px] py-1 text-center ${
                         active
-                          ? 'bg-[var(--btn-emerald-bg)] text-white border-transparent'
-                          : 'bg-[var(--bg-subtle)] text-[var(--text-primary)] border-[var(--border-subtle)]'
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
-                      <div
-                        className={`text-[10px] font-semibold uppercase leading-none ${
-                          active ? 'text-white/80' : 'text-[var(--text-muted)]'
-                        }`}
-                      >
+                      <div className="text-[10px] font-medium uppercase leading-none text-[var(--text-muted)]">
                         {day.weekday}
                       </div>
-                      <div className="font-mono-data text-xs font-bold mt-0.5 tabular-nums leading-none">
+                      <div className="font-mono-data text-xs font-semibold mt-1 tabular-nums leading-none">
                         {day.shortDate.replace('Jan ', '')}
                       </div>
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: meta.dotColor }}
-                        />
-                        <span
-                          className={`text-xs font-semibold truncate ${
-                            active
-                              ? 'text-[var(--text-primary)]'
-                              : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {day.title}
-                        </span>
+                      <div
+                        className={`text-xs truncate ${
+                          active
+                            ? 'font-semibold text-[var(--text-primary)]'
+                            : 'font-medium text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {day.title}
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        <span className="truncate">{meta.label}</span>
+                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-[var(--text-muted)]">
+                        <span className="truncate">{subLabel}</span>
                         {noteCount > 0 && (
-                          <span className="inline-flex items-center gap-0.5 font-mono-data text-[var(--accent-emerald)] font-semibold shrink-0 tabular-nums">
-                            <StickyNote className="w-3 h-3" />
-                            {noteCount}
+                          <span className="font-mono-data shrink-0 tabular-nums">
+                            · {noteCount} {noteCount === 1 ? 'note' : 'notes'}
                           </span>
                         )}
                       </div>
@@ -412,153 +291,117 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         </aside>
 
         {/* Detailed Day Canvas */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-5 min-w-0">
+        <div className="lg:col-span-8 xl:col-span-9 space-y-6 min-w-0">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={selectedDay.dateIso}
-              initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-              className="space-y-5"
+              className="space-y-6"
             >
-              {/* Primary Day Header & Operational Strip */}
-              <section className="surface-card p-5 sm:p-6 space-y-5">
+              {/* Clean Architectural Day Header + Single Inline Metadata Strip */}
+              <section className="surface-card p-6 space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-2 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-data text-xs font-bold px-2.5 py-1 rounded-[8px] bg-[var(--bg-subtle)] border border-[var(--border-default)] text-[var(--text-primary)] tabular-nums">
-                        Day {String(selectedDay.dayNumber).padStart(2, '0')} · {selectedDay.weekday}, {selectedDay.shortDate}
-                      </span>
-                      <span
-                        className={`text-xs font-semibold px-2.5 py-1 rounded-[8px] border ${dayMeta.badgeClass}`}
-                      >
-                        {dayMeta.label}
-                      </span>
-                      <span className="font-mono-data text-xs text-[var(--text-muted)]">
-                        Week {selectedDay.week}
-                      </span>
-                    </div>
-                    <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+                  <div className="space-y-1.5 min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
+                      Day {String(selectedDay.dayNumber).padStart(2, '0')} · {selectedDay.weekday}, {selectedDay.shortDate} · Week {selectedDay.week} · {dayCategoryLabel}
+                    </p>
+                    <h2 className="text-xl sm:text-2xl font-semibold text-[var(--text-primary)]">
                       {selectedDay.title}
                     </h2>
                   </div>
 
-                  {selectedDay.dayType === 'arrival' && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-[10px] bg-[var(--accent-emerald-soft)] text-[var(--accent-emerald)] border border-[var(--accent-emerald-border)]">
-                      <PlaneLanding className="w-4 h-4" strokeWidth={2} />
-                      KIX → Noe Dorm
-                    </span>
-                  )}
-                  {selectedDay.dayType === 'departure' && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-[10px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] border border-[var(--border-default)]">
-                      <PlaneTakeoff className="w-4 h-4" strokeWidth={2} />
-                      Noe Dorm → KIX
-                    </span>
+                  {onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('transit')}
+                      className="btn-ghost shrink-0 -mr-2"
+                    >
+                      <span>Transit route</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.9} />
+                    </button>
                   )}
                 </div>
 
-                {/* Operational Metrics Trio */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="surface-subtle p-3.5 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] inline-flex items-center justify-center shrink-0">
-                      <Clock
-                        className="w-5 h-5 text-[var(--accent-vermilion)]"
-                        strokeWidth={2}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">
-                        Recommended Leave Dorm
-                      </div>
-                      <div className="font-mono-data text-base font-bold text-[var(--text-primary)] tabular-nums truncate">
-                        {selectedDay.leaveDormTime ?? 'Flexible'}
-                      </div>
-                    </div>
+                {/* Single Clean Inline Operational Strip (replaces 3 boxed cards) */}
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-4 border-t border-[var(--border-subtle)] text-sm">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-xs text-[var(--text-muted)]">
+                      Leave dorm
+                    </span>
+                    <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
+                      {selectedDay.leaveDormTime ?? 'Flexible'}
+                    </span>
                   </div>
 
-                  <div className="surface-subtle p-3.5 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] inline-flex items-center justify-center shrink-0">
-                      <CalendarDays
-                        className="w-5 h-5 text-[var(--accent-emerald)]"
-                        strokeWidth={2}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">
-                        Primary Base
-                      </div>
-                      <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                        {selectedDay.dayType === 'field-trip'
-                          ? 'Setsunan Field Excursion'
-                          : selectedDay.campusDay
-                            ? 'Setsunan Neyagawa'
-                            : 'Osaka / Kansai'}
-                      </div>
-                    </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-xs text-[var(--text-muted)]">
+                      Base
+                    </span>
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {baseLabel}
+                    </span>
                   </div>
 
-                  <div className="surface-subtle p-3.5 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)] inline-flex items-center justify-center shrink-0">
-                      <Wallet
-                        className="w-5 h-5 text-[var(--accent-jr-blue)]"
-                        strokeWidth={2}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-semibold text-[var(--text-muted)]">
-                        Core Day Transit
-                      </div>
-                      <div className="font-mono-data text-sm font-bold text-[var(--text-primary)] tabular-nums truncate">
-                        {selectedDay.commuteCostJpy > 0
-                          ? `¥${selectedDay.commuteCostJpy.toLocaleString()} (≈₱${commutePhp.toLocaleString()})`
-                          : selectedDay.dayType === 'field-trip'
-                            ? 'Included in ¥85k'
-                            : 'Depends on choice'}
-                      </div>
-                    </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-xs text-[var(--text-muted)]">
+                      Core transit
+                    </span>
+                    <span className="font-mono-data font-medium text-[var(--text-primary)] tabular-nums">
+                      {selectedDay.commuteCostJpy > 0
+                        ? `¥${selectedDay.commuteCostJpy.toLocaleString()}`
+                        : selectedDay.dayType === 'field-trip'
+                          ? 'Included'
+                          : 'Varies'}
+                    </span>
+                    {selectedDay.commuteCostJpy > 0 && (
+                      <span className="font-mono-data text-xs text-[var(--text-muted)] tabular-nums">
+                        (≈₱{commutePhp.toLocaleString()})
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                {/* Weather / Preparation Tip */}
+                {/* Quiet Inline Weather / Prep Note (NO glowing tinted box) */}
                 {selectedDay.weatherTip && (
-                  <div
-                    className={`rounded-[10px] p-3.5 border flex items-start gap-3 text-sm ${
-                      isCriticalCold
-                        ? 'bg-[var(--accent-vermilion-soft)] border-[var(--accent-vermilion-border)] text-[var(--text-primary)]'
-                        : 'bg-[var(--accent-amber-soft)] border-[var(--accent-amber-border)] text-[var(--text-primary)]'
-                    }`}
-                  >
+                  <div className="flex items-start gap-2.5 pt-3 border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed">
                     {isCriticalCold ? (
                       <AlertTriangle
-                        className="w-4 h-4 text-[var(--accent-vermilion)] shrink-0 mt-0.5"
-                        strokeWidth={2.2}
+                        className="w-4 h-4 text-[var(--accent-urgent)] shrink-0 mt-0.5"
+                        strokeWidth={2}
                       />
                     ) : (
                       <ThermometerSnowflake
-                        className="w-4 h-4 text-[var(--accent-amber)] shrink-0 mt-0.5"
-                        strokeWidth={2.2}
+                        className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-0.5"
+                        strokeWidth={1.9}
                       />
                     )}
-                    <p className="text-xs sm:text-sm leading-relaxed">
-                      {selectedDay.weatherTip}
+                    <p>
+                      {isCriticalCold && (
+                        <span className="font-semibold text-[var(--accent-urgent)] mr-1">
+                          Cold wind note:
+                        </span>
+                      )}
+                      {selectedDay.weatherTip.replace(/^CRITICAL COLD ALERT:\s*/i, '')}
                     </p>
                   </div>
                 )}
               </section>
 
-              {/* On Sunday Jan 24, spotlight the Live Cohort Poll right at the top of the day! */}
+              {/* Spotlight Live Cohort Poll upfront on Sun Jan 24 */}
               {selectedDay.hasFreeDayPoll && <FreeDayPoll />}
 
               {/* Official Setsunan Timetable */}
               <section
                 aria-labelledby="official-timetable-heading"
-                className="surface-card p-5 sm:p-6 space-y-4"
+                className="surface-card p-6 space-y-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-baseline justify-between gap-2">
                   <h3
                     id="official-timetable-heading"
-                    className="text-base font-bold text-[var(--text-primary)]"
+                    className="text-base font-semibold text-[var(--text-primary)]"
                   >
                     Official Setsunan Timetable
                   </h3>
@@ -567,48 +410,35 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                   </span>
                 </div>
 
-                <div className="divide-y divide-[var(--border-subtle)] rounded-[12px] border border-[var(--border-default)] overflow-hidden">
+                <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                   {selectedDay.officialSessions.map((session, sIdx) => {
-                    const badge = getSessionKindBadge(session.kind);
+                    const kindLabel = getSessionKindLabel(session.kind);
                     return (
                       <div
                         key={`${selectedDay.dateIso}-session-${sIdx}`}
-                        className="p-4 bg-[var(--bg-surface)] flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5"
+                        className="py-4 first:pt-4 last:pb-0 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-6"
                       >
-                        <div className="sm:w-36 shrink-0">
-                          <span className="font-mono-data text-xs font-bold px-2.5 py-1 rounded-[6px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--text-primary)] inline-block tabular-nums">
-                            {session.time}
-                          </span>
+                        <div className="sm:w-32 shrink-0 font-mono-data text-xs font-medium text-[var(--text-muted)] tabular-nums">
+                          {session.time}
                         </div>
 
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
+                            <span className="text-sm sm:text-base font-medium text-[var(--text-primary)]">
                               {session.title}
                             </span>
-                            <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-[6px] border ${badge.className}`}
-                            >
-                              {badge.label}
-                            </span>
+                            {kindLabel && (
+                              <span className="chip-neutral">{kindLabel}</span>
+                            )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+                          <div className="text-xs text-[var(--text-muted)]">
                             {session.instructor && (
-                              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                                <GraduationCap
-                                  className="w-3.5 h-3.5 text-[var(--accent-jr-blue)]"
-                                  strokeWidth={2}
-                                />
+                              <span className="text-[var(--text-secondary)] font-medium">
                                 {session.instructor}
                               </span>
                             )}
-                            <span className="inline-flex items-center gap-1.5">
-                              <MapPin
-                                className="w-3.5 h-3.5 text-[var(--text-muted)]"
-                                strokeWidth={2}
-                              />
-                              {session.location}
-                            </span>
+                            {session.instructor && ' · '}
+                            <span>{session.location}</span>
                           </div>
                         </div>
                       </div>
@@ -618,62 +448,51 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               </section>
 
               {/* Curated Kansai Free-Time Plan + Personal Day Notes */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                {/* Curated Free-Time Plan */}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 <section
                   aria-labelledby="freetime-plan-heading"
-                  className="xl:col-span-7 surface-card p-5 sm:p-6 space-y-4"
+                  className="xl:col-span-7 surface-card p-6 space-y-4"
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--accent-emerald)]">
-                      <Compass className="w-4 h-4" strokeWidth={2} />
-                      <span>{selectedDay.freeTimePlan.area}</span>
-                    </div>
+                    <p className="text-xs font-medium text-[var(--text-muted)]">
+                      Free-Time Plan · {selectedDay.freeTimePlan.area}
+                    </p>
                     <h3
                       id="freetime-plan-heading"
-                      className="text-lg font-bold text-[var(--text-primary)]"
+                      className="text-lg font-semibold text-[var(--text-primary)]"
                     >
                       {selectedDay.freeTimePlan.headline}
                     </h3>
-                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed pt-0.5">
                       {selectedDay.freeTimePlan.summary}
                     </p>
                   </div>
 
-                  <ul className="space-y-2">
+                  <ul className="space-y-2 pt-1">
                     {selectedDay.freeTimePlan.highlights.map((hl) => (
                       <li
                         key={hl}
                         className="flex items-start gap-2.5 text-sm text-[var(--text-primary)]"
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-emerald)] mt-2 shrink-0" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] mt-2 shrink-0" />
                         <span>{hl}</span>
                       </li>
                     ))}
                   </ul>
 
-                  {/* Transit Shortcut Box */}
+                  {/* Quiet Neutral Transit Shortcut */}
                   <div className="surface-subtle p-4 space-y-3">
-                    <div className="flex items-start gap-2.5">
-                      <TrainFront
-                        className="w-4 h-4 text-[var(--accent-emerald)] shrink-0 mt-0.5"
-                        strokeWidth={2.2}
-                      />
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="text-xs font-bold text-[var(--text-primary)]">
-                          Transit Shortcut
-                        </div>
-                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                          {selectedDay.freeTimePlan.transitShortcut}
-                        </p>
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-[var(--text-muted)]">
+                        Transit shortcut
                       </div>
+                      <p className="text-xs text-[var(--text-primary)] leading-relaxed">
+                        {selectedDay.freeTimePlan.transitShortcut}
+                      </p>
                     </div>
 
                     {selectedDay.freeTimePlan.budgetTip && (
-                      <p className="text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border-subtle)]">
-                        <strong className="text-[var(--text-primary)]">
-                          Practical tip:
-                        </strong>{' '}
+                      <p className="text-xs text-[var(--text-secondary)] pt-2.5 border-t border-[var(--border-subtle)]">
                         {selectedDay.freeTimePlan.budgetTip}
                       </p>
                     )}
@@ -685,7 +504,6 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                           onClick={() => onNavigateTab('transit')}
                           className="btn-secondary"
                         >
-                          <TrainFront className="w-4 h-4 text-[var(--accent-emerald)]" />
                           Open Transit Guide
                         </button>
                       )}
@@ -695,16 +513,15 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                         )}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="btn-secondary"
+                        className="btn-ghost"
                       >
-                        <ExternalLink className="w-4 h-4" />
-                        View on Maps
+                        <span>View on Maps</span>
+                        <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.9} />
                       </a>
                     </div>
                   </div>
                 </section>
 
-                {/* Personal Day Notes CRUD */}
                 <div className="xl:col-span-5 min-w-0">
                   <DayNotesSection
                     tripDayIso={selectedDay.dateIso}
@@ -715,10 +532,42 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
             </motion.div>
           </AnimatePresence>
 
-          {/* Show Live Jan 24 Poll cleanly below on non-Jan-24 days too so students can vote anytime */}
+          {/* Progressive Disclosure for Jan 24 Poll on Non-Free Days */}
           {!selectedDay.hasFreeDayPoll && (
-            <div className="pt-2">
-              <FreeDayPoll compactHeader />
+            <div className="surface-card overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={pollExpandedElsewhere}
+                onClick={() => setPollExpandedElsewhere((prev) => !prev)}
+                className="w-full min-h-[56px] px-6 py-4 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[var(--text-primary)]">
+                    Sunday, Jan 24 Free Day Cohort Poll
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    <span className="font-mono-data tabular-nums">
+                      {pollVotes.length} {pollVotes.length === 1 ? 'vote' : 'votes'}
+                    </span>{' '}
+                    · USJ vs. Nara + Shinsekai vs. West Kyoto
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] shrink-0">
+                  <span>{pollExpandedElsewhere ? 'Hide' : 'Vote'}</span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-150 ${
+                      pollExpandedElsewhere ? 'rotate-180' : ''
+                    }`}
+                    strokeWidth={1.9}
+                  />
+                </span>
+              </button>
+
+              {pollExpandedElsewhere && (
+                <div className="border-t border-[var(--border-subtle)] p-2">
+                  <FreeDayPoll compactHeader />
+                </div>
+              )}
             </div>
           )}
         </div>

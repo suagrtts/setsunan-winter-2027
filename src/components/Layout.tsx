@@ -9,10 +9,9 @@ import {
   Moon,
   Sun,
   TrainFront,
-  UserCircle2,
+  User,
   Wallet,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { PROGRAM_INFO, type AppTab } from '../data/tripData';
 import { useTripStore } from '../lib/store';
 
@@ -27,7 +26,7 @@ interface NavItemConfig {
   label: string;
   mobileLabel: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-  meta?: string;
+  count?: number;
 }
 
 function formatZonedTime(date: Date, timeZone: string): string {
@@ -43,61 +42,47 @@ function formatZonedTime(date: Date, timeZone: string): string {
   }
 }
 
-function computeCountdownLabel(now: Date): { primary: string; secondary: string } {
+function computeCountdownCompact(now: Date): string {
   const start = new Date(PROGRAM_INFO.departureIsoJst).getTime();
   const end = new Date(PROGRAM_INFO.endIsoJst).getTime();
   const current = now.getTime();
 
   if (current < start) {
-    const diffMs = start - current;
-    const totalHours = Math.floor(diffMs / 3_600_000);
-    const days = Math.floor(totalHours / 24);
-    const hours = totalHours % 24;
-    return {
-      primary: `${days}d ${String(hours).padStart(2, '0')}h`,
-      secondary: 'to Osaka',
-    };
+    const days = Math.max(0, Math.floor((start - current) / 86_400_000));
+    return `${days}d left`;
   }
   if (current <= end) {
     const dayIdx = Math.min(13, Math.floor((current - start) / 86_400_000) + 1);
-    return {
-      primary: `Day ${dayIdx}/13`,
-      secondary: 'In Osaka',
-    };
+    return `Day ${dayIdx}/13`;
   }
-  return {
-    primary: 'Completed',
-    secondary: "Kansai '27",
-  };
+  return 'Completed';
 }
 
 function BrandMark() {
   return (
     <svg
-      width="32"
-      height="32"
+      width="28"
+      height="28"
       viewBox="0 0 64 64"
       fill="none"
       aria-hidden="true"
       className="shrink-0"
     >
-      <rect width="64" height="64" rx="14" fill="var(--btn-emerald-bg)" />
+      <rect width="64" height="64" rx="14" fill="var(--ink-solid-bg)" />
       <path
-        d="M16 44V20M16 32H48M48 20V44"
-        stroke="#F9F8F4"
-        strokeWidth="4.5"
+        d="M18 44V20M18 32H46M46 20V44"
+        stroke="var(--ink-solid-fg)"
+        strokeWidth="4.2"
         strokeLinecap="round"
       />
-      <circle cx="16" cy="32" r="4.5" fill="#F9F8F4" />
       <circle
         cx="32"
         cy="32"
-        r="5.5"
-        fill="var(--btn-vermilion-bg)"
-        stroke="#F9F8F4"
-        strokeWidth="2.5"
+        r="4.5"
+        fill="var(--accent-urgent)"
+        stroke="var(--ink-solid-fg)"
+        strokeWidth="2"
       />
-      <circle cx="48" cy="32" r="4.5" fill="#F9F8F4" />
     </svg>
   );
 }
@@ -112,8 +97,6 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     theme,
     toggleTheme,
     checklist,
-    packingItems,
-    cohortMessages,
   } = useTripStore();
 
   const [now, setNow] = useState<Date>(() => new Date());
@@ -128,12 +111,6 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     [checklist]
   );
 
-  const packingPct = useMemo(() => {
-    if (packingItems.length === 0) return 0;
-    const packed = packingItems.filter((i) => i.isPacked).length;
-    return Math.round((packed / packingItems.length) * 100);
-  }, [packingItems]);
-
   const navItems: NavItemConfig[] = useMemo(
     () => [
       {
@@ -141,50 +118,45 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         label: 'Overview',
         mobileLabel: 'Home',
         icon: Compass,
-        meta: remainingDeadlines > 0 ? `${remainingDeadlines} due` : 'Ready',
+        count: remainingDeadlines > 0 ? remainingDeadlines : undefined,
       },
       {
         id: 'itinerary',
         label: 'Itinerary',
         mobileLabel: 'Plan',
         icon: CalendarDays,
-        meta: '13 days',
       },
       {
         id: 'transit',
         label: 'Transit',
         mobileLabel: 'Rail',
         icon: TrainFront,
-        meta: 'KH05',
       },
       {
         id: 'budget',
         label: 'Budget',
         mobileLabel: 'Budget',
         icon: Wallet,
-        meta: 'JPY⇄PHP',
       },
       {
         id: 'packing',
         label: 'Packing',
         mobileLabel: 'Pack',
         icon: Luggage,
-        meta: `${packingPct}%`,
       },
       {
         id: 'toolkit',
         label: 'Toolkit & Cohort',
         mobileLabel: 'Tools',
         icon: Languages,
-        meta: cohortMessages.length > 0 ? `${cohortMessages.length}` : undefined,
       },
     ],
-    [cohortMessages.length, packingPct, remainingDeadlines]
+    [remainingDeadlines]
   );
 
   const jstTime = formatZonedTime(now, 'Asia/Tokyo');
   const phtTime = formatZonedTime(now, 'Asia/Manila');
-  const countdown = computeCountdownLabel(now);
+  const countdownText = computeCountdownCompact(now);
 
   const syncLabel = user
     ? syncStatus === 'syncing'
@@ -201,28 +173,28 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
       {/* Desktop Left Navigation Rail */}
       <aside
         aria-label="Primary navigation"
-        className="hidden lg:flex lg:flex-col lg:w-[252px] lg:shrink-0 lg:sticky lg:top-0 lg:h-[100dvh] border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-5 justify-between"
+        className="hidden lg:flex lg:flex-col lg:w-[236px] lg:shrink-0 lg:sticky lg:top-0 lg:h-[100dvh] border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-5 justify-between"
       >
         <div className="space-y-6">
           {/* Brand Header */}
           <button
             type="button"
             onClick={() => onSelectTab('overview')}
-            className="w-full flex items-center gap-3 px-2 py-1.5 rounded-[10px] text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[8px] text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
           >
             <BrandMark />
             <div className="min-w-0">
-              <div className="text-[15px] font-bold tracking-tight leading-tight text-[var(--text-primary)]">
+              <div className="text-[14px] font-semibold tracking-tight leading-tight text-[var(--text-primary)]">
                 {PROGRAM_INFO.brandShort}
               </div>
-              <div className="text-xs text-[var(--text-muted)] truncate">
+              <div className="text-[11.5px] text-[var(--text-muted)] truncate">
                 Setsunan Winter 2027
               </div>
             </div>
           </button>
 
-          {/* Navigation Links */}
-          <nav className="space-y-1">
+          {/* Clean Monochrome Navigation */}
+          <nav className="space-y-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -232,55 +204,47 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative w-full min-h-[44px] px-3 rounded-[10px] flex items-center justify-between gap-2 text-sm font-medium transition-colors cursor-pointer ${
+                  className={`w-full min-h-[44px] px-3 rounded-[9px] flex items-center justify-between gap-2 text-[13.5px] transition-colors cursor-pointer ${
                     isActive
-                      ? 'text-[var(--accent-emerald)] bg-[var(--accent-emerald-soft)] font-semibold'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-[18px] h-[18px] shrink-0" strokeWidth={isActive ? 2.2 : 1.9} />
+                    <Icon
+                      className={`w-[17px] h-[17px] shrink-0 ${
+                        isActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+                      }`}
+                      strokeWidth={isActive ? 2 : 1.75}
+                    />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  <span className="flex items-center gap-2 shrink-0">
-                    {item.meta && (
-                      <span
-                        className={`font-mono-data text-[11px] tabular-nums ${
-                          isActive ? 'text-[var(--accent-emerald)]' : 'text-[var(--text-muted)]'
-                        }`}
-                      >
-                        {item.meta}
-                      </span>
-                    )}
-                    {isActive && (
-                      <motion.span
-                        layoutId="rail-station-dot"
-                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                        className="w-1.5 h-1.5 rounded-full bg-[var(--accent-emerald)]"
-                      />
-                    )}
-                  </span>
+                  {item.count !== undefined && (
+                    <span className="font-mono-data text-[11px] text-[var(--text-muted)] shrink-0">
+                      {item.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Bottom Rail Utility Controls */}
-        <div className="space-y-2 pt-4 border-t border-[var(--border-subtle)]">
+        {/* Bottom Rail Quiet Controls */}
+        <div className="space-y-1 pt-4 border-t border-[var(--border-subtle)]">
           <button
             type="button"
             onClick={openAuthModal}
-            className="w-full min-h-[44px] px-3 py-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] transition-colors flex items-center gap-2.5 text-left cursor-pointer"
+            className="w-full min-h-[44px] px-2.5 py-2 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center gap-2.5 text-left cursor-pointer"
           >
             {user ? (
-              <Cloud className="w-4 h-4 text-[var(--accent-emerald)] shrink-0" strokeWidth={2} />
+              <Cloud className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
             ) : (
-              <HardDrive className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={2} />
+              <HardDrive className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                {user ? profile.displayName : 'Sync Account'}
+              <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                {user ? profile.displayName : 'Sync account'}
               </div>
               <div className="text-[11px] text-[var(--text-muted)] truncate">{syncLabel}</div>
             </div>
@@ -290,18 +254,15 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="w-full min-h-[44px] px-3 rounded-[10px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+            className="w-full min-h-[44px] px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
-            <span className="flex items-center gap-2">
+            <span className="flex items-center gap-2.5">
               {theme === 'dark' ? (
-                <Sun className="w-4 h-4" strokeWidth={2} />
+                <Sun className="w-4 h-4" strokeWidth={1.75} />
               ) : (
-                <Moon className="w-4 h-4" strokeWidth={2} />
+                <Moon className="w-4 h-4" strokeWidth={1.75} />
               )}
-              <span>{theme === 'dark' ? 'Washi Light Mode' : 'Sumi Dark Mode'}</span>
-            </span>
-            <span className="font-mono-data text-[11px] text-[var(--text-muted)] uppercase">
-              {theme}
+              <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
             </span>
           </button>
         </div>
@@ -309,77 +270,59 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Sticky Top Utility Bar */}
+        {/* Quiet, Borderless-Readout Sticky Header */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
-          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-4">
             {/* Mobile Brand */}
             <button
               type="button"
               onClick={() => onSelectTab('overview')}
-              className="flex lg:hidden items-center gap-2.5 min-h-[44px] shrink-0 whitespace-nowrap cursor-pointer"
+              className="flex lg:hidden items-center gap-2 min-h-[44px] shrink-0 whitespace-nowrap cursor-pointer"
             >
               <BrandMark />
-              <div className="text-left">
-                <div className="text-sm font-bold leading-tight whitespace-nowrap">
-                  {PROGRAM_INFO.brandShort}
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)] leading-tight whitespace-nowrap">
-                  Osaka · Jan 17–29
-                </div>
-              </div>
+              <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+                {PROGRAM_INFO.brandShort}
+              </span>
             </button>
 
-            {/* Live Dual Timezone & Countdown Pill */}
-            <div className="hidden sm:flex items-center gap-2 lg:gap-3 min-w-0 shrink-0">
-              <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-default)] text-xs whitespace-nowrap shrink-0">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-emerald)] shrink-0" />
-                  <span className="text-[var(--text-muted)] font-medium">
-                    <span className="hidden lg:inline">Osaka </span>JST
-                  </span>
-                  <span className="font-mono-data font-semibold text-[var(--text-primary)]">
-                    {jstTime}
-                  </span>
-                </span>
-                <span className="hidden lg:inline text-[var(--border-strong)]" aria-hidden="true">
-                  |
-                </span>
-                <span className="hidden lg:inline-flex items-center gap-1.5">
-                  <span className="text-[var(--text-muted)] font-medium">Cebu PHT</span>
-                  <span className="font-mono-data font-medium text-[var(--text-secondary)]">
-                    {phtTime}
-                  </span>
-                </span>
-              </div>
-
-              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--accent-vermilion-soft)] border border-[var(--accent-vermilion-border)] text-xs whitespace-nowrap shrink-0">
-                <span className="font-mono-data font-semibold text-[var(--accent-vermilion)]">
-                  {countdown.primary}
-                </span>
-                <span className="hidden lg:inline text-[var(--accent-vermilion)] font-medium">
-                  {countdown.secondary}
-                </span>
-              </div>
+            {/* Plain-Text Inline Time & Countdown Readout (ZERO pill borders, ZERO red box) */}
+            <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--text-muted)] whitespace-nowrap shrink-0">
+              <span>
+                Osaka{' '}
+                <span className="font-mono-data font-medium text-[var(--text-primary)]">
+                  {jstTime}
+                </span>{' '}
+                JST
+              </span>
+              <span className="hidden xl:inline" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden xl:inline">
+                Cebu{' '}
+                <span className="font-mono-data text-[var(--text-secondary)]">{phtTime}</span> PHT
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-data font-medium text-[var(--text-secondary)]">
+                {countdownText}
+              </span>
             </div>
 
-            {/* Compact mobile countdown + quick actions */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="flex sm:hidden items-center gap-1 px-2.5 py-1.5 rounded-[10px] bg-[var(--accent-vermilion-soft)] border border-[var(--accent-vermilion-border)] whitespace-nowrap">
-                <span className="font-mono-data text-[11px] font-semibold text-[var(--accent-vermilion)]">
-                  {countdown.primary}
-                </span>
-              </div>
+            {/* Right Minimal Controls */}
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <span className="sm:hidden font-mono-data text-xs text-[var(--text-muted)] whitespace-nowrap pr-1">
+                {countdownText}
+              </span>
 
               <button
                 type="button"
                 onClick={toggleTheme}
                 aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-                className="lg:hidden min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="lg:hidden min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
               >
                 {theme === 'dark' ? (
-                  <Sun className="w-[18px] h-[18px]" strokeWidth={2} />
+                  <Sun className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 ) : (
-                  <Moon className="w-[18px] h-[18px]" strokeWidth={2} />
+                  <Moon className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 )}
               </button>
 
@@ -387,16 +330,11 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 type="button"
                 onClick={openAuthModal}
                 aria-label="Account and cloud sync"
-                className="min-h-[44px] min-w-[44px] sm:px-3.5 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:px-3 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-[8px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
-                <UserCircle2
-                  className={`w-[18px] h-[18px] shrink-0 ${
-                    user ? 'text-[var(--accent-emerald)]' : 'text-[var(--text-secondary)]'
-                  }`}
-                  strokeWidth={2}
-                />
-                <span className="hidden sm:inline whitespace-nowrap">
-                  {user ? profile.displayName : 'Sign In / Sync'}
+                <User className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span className="hidden sm:inline text-[var(--text-primary)]">
+                  {user ? profile.displayName : 'Sign in'}
                 </span>
               </button>
             </div>
@@ -404,15 +342,15 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-28 lg:pb-12">
+        <main className="flex-1 w-full max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 pt-7 pb-28 lg:pb-16">
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar (6 crisp >=44px targets) */}
+      {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-6 max-w-lg mx-auto px-1 py-1">
           {navItems.map((item) => {
@@ -425,14 +363,14 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 onClick={() => onSelectTab(item.id)}
                 aria-label={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-[10px] transition-colors cursor-pointer ${
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-[8px] transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-[var(--accent-emerald)] bg-[var(--accent-emerald-soft)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    ? 'text-[var(--text-primary)] bg-[var(--bg-subtle)] font-semibold'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
                 }`}
               >
-                <Icon className="w-[19px] h-[19px]" strokeWidth={isActive ? 2.2 : 1.85} />
-                <span className="text-[10.5px] font-semibold leading-none tracking-tight">
+                <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.1 : 1.75} />
+                <span className="text-[10.5px] leading-none tracking-tight">
                   {item.mobileLabel}
                 </span>
               </button>

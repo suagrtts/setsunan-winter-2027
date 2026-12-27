@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlertTriangle, Backpack, CheckCircle2, Luggage, Shirt } from 'lucide-react';
+import { AlertTriangle, Backpack, Check, Luggage, Shirt } from 'lucide-react';
 import type { PackingItem } from '../../lib/store';
 
 const CHECK_IN_LIMIT_G = 20000;
@@ -11,27 +11,27 @@ function formatKg(grams: number): string {
 
 function getLimitStatus(grams: number, limitG: number): {
   pct: number;
-  tone: 'emerald' | 'amber' | 'vermilion';
+  urgent: boolean;
   message: string;
 } {
   const pct = limitG > 0 ? (grams / limitG) * 100 : 0;
   if (grams > limitG) {
     return {
       pct: 100,
-      tone: 'vermilion',
+      urgent: true,
       message: `Over limit by ${formatKg(grams - limitG)} — move items or wear bulky layers`,
     };
   }
-  if (pct >= 80) {
+  if (pct >= 85) {
     return {
       pct,
-      tone: 'amber',
-      message: `${formatKg(limitG - grams)} left — approaching airline ceiling (leave room for pasalubong)`,
+      urgent: true,
+      message: `${formatKg(limitG - grams)} remaining — approaching airline ceiling`,
     };
   }
   return {
     pct,
-    tone: 'emerald',
+    urgent: false,
     message: `${formatKg(limitG - grams)} headroom remaining`,
   };
 }
@@ -77,47 +77,43 @@ export function LuggageWeightCard({
   const checkInStatus = getLimitStatus(checkInG, CHECK_IN_LIMIT_G);
   const carryOnStatus = getLimitStatus(carryOnG, CARRY_ON_LIMIT_G);
 
-  // SVG ring geometry
-  const radius = 50;
-  const strokeWidth = 9;
+  const radius = 48;
+  const strokeWidth = 7;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - packedPct / 100);
 
-  const toneColor = (tone: 'emerald' | 'amber' | 'vermilion') => {
-    if (tone === 'vermilion') return 'var(--accent-vermilion)';
-    if (tone === 'amber') return 'var(--accent-amber)';
-    return 'var(--accent-emerald)';
-  };
+  const allEssentialsPacked =
+    essentialItems.length > 0 && essentialPacked === essentialItems.length;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
       {/* Left Card: Animated SVG Progress Ring */}
       <section
         aria-label="Packing Completion Progress"
-        className="lg:col-span-5 surface-card p-5 sm:p-6 flex flex-col justify-between gap-4 min-w-0"
+        className="lg:col-span-5 surface-card p-6 sm:p-7 flex flex-col justify-between gap-5 min-w-0"
       >
         <div className="flex items-center gap-5">
-          <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+          <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
             <svg
-              viewBox="0 0 120 120"
+              viewBox="0 0 116 116"
               className="w-full h-full -rotate-90"
               role="img"
               aria-label={`Packing completion: ${packedPct} percent, ${packedCount} of ${totalCount} items packed`}
             >
               <circle
-                cx="60"
-                cy="60"
+                cx="58"
+                cy="58"
                 r={radius}
                 fill="none"
                 stroke="var(--bg-subtle)"
                 strokeWidth={strokeWidth}
               />
               <motion.circle
-                cx="60"
-                cy="60"
+                cx="58"
+                cy="58"
                 r={radius}
                 fill="none"
-                stroke={packedPct === 100 ? 'var(--accent-emerald)' : 'var(--btn-emerald-bg)'}
+                stroke="var(--ink-solid-bg)"
                 strokeWidth={strokeWidth}
                 strokeLinecap="round"
                 strokeDasharray={circumference}
@@ -126,62 +122,59 @@ export function LuggageWeightCard({
                 transition={
                   prefersReduced
                     ? { duration: 0.01 }
-                    : { duration: 0.35, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0.3, ease: [0.22, 1, 0.36, 1] }
                 }
               />
             </svg>
             <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-              <span className="text-2xl font-bold font-mono-data tabular-nums text-[var(--text-primary)] leading-none">
+              <span className="text-2xl font-semibold font-mono-data tabular-nums text-[var(--text-primary)] leading-none">
                 {packedPct}%
               </span>
-              <span className="text-[11px] font-medium text-[var(--text-muted)] mt-1">
-                Packed
-              </span>
+              <span className="text-[11px] text-[var(--text-muted)] mt-1">Packed</span>
             </div>
           </div>
 
-          <div className="min-w-0 space-y-2">
-            <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
-              Winter Packing Progress
+          <div className="min-w-0 space-y-1.5">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+              Packing Progress
             </h2>
-            <p className="text-sm font-mono-data tabular-nums text-[var(--text-secondary)]">
-              <strong className="text-[var(--text-primary)]">{packedCount}</strong> / {totalCount}{' '}
-              items checked
+            <p className="text-sm text-[var(--text-secondary)] tabular-nums">
+              <strong className="font-mono-data text-[var(--text-primary)]">
+                {packedCount}
+              </strong>{' '}
+              / <span className="font-mono-data">{totalCount}</span> items ready
             </p>
-            <div className="flex items-center gap-1.5 text-xs tabular-nums">
-              <CheckCircle2
-                className="w-4 h-4 shrink-0"
-                strokeWidth={2}
-                style={{
-                  color:
-                    essentialPacked === essentialItems.length && essentialItems.length > 0
-                      ? 'var(--accent-emerald)'
-                      : 'var(--accent-amber)',
-                }}
-              />
-              <span className="text-[var(--text-secondary)]">
+            <p className="text-xs text-[var(--text-muted)] flex items-center gap-1.5 tabular-nums">
+              {allEssentialsPacked && (
+                <Check
+                  className="w-3.5 h-3.5 shrink-0"
+                  strokeWidth={2.4}
+                  style={{ color: 'var(--accent-done)' }}
+                />
+              )}
+              <span>
                 Essentials:{' '}
-                <strong className="font-mono-data text-[var(--text-primary)]">
+                <span className="font-mono-data text-[var(--text-secondary)]">
                   {essentialPacked}/{essentialItems.length}
-                </strong>
+                </span>
               </span>
-            </div>
+            </p>
           </div>
         </div>
 
-        <div className="surface-subtle p-3.5 flex items-center justify-between gap-3">
+        <div className="border-t border-[var(--border-subtle)] pt-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Shirt className="w-4 h-4 text-[var(--accent-emerald)] shrink-0" strokeWidth={2} />
+            <Shirt className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[var(--text-primary)]">
-                Worn on Flight (Coat + Shoes)
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                Worn on flight
               </p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Kept off your baggage allowance
+              <p className="text-xs text-[var(--text-muted)]">
+                Coat & shoes kept off baggage allowance
               </p>
             </div>
           </div>
-          <span className="text-sm font-mono-data font-bold tabular-nums text-[var(--accent-emerald)] shrink-0">
+          <span className="text-sm font-mono-data font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
             {formatKg(wornG)}
           </span>
         </div>
@@ -191,15 +184,15 @@ export function LuggageWeightCard({
       <section
         aria-label="Live Luggage Weight Estimator"
         aria-live="polite"
-        className="lg:col-span-7 surface-card p-5 sm:p-6 flex flex-col justify-between gap-4 min-w-0"
+        className="lg:col-span-7 surface-card p-6 sm:p-7 flex flex-col justify-between gap-5 min-w-0"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-bold text-[var(--text-primary)] tracking-tight">
-              Live Luggage Weight Estimator
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+              Luggage Weight
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Tracks airline limits as you check off items (20.0 kg Check-In · 7.0 kg Carry-On).
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              20.0 kg Check-In · 7.0 kg Carry-On limits
             </p>
           </div>
 
@@ -221,7 +214,7 @@ export function LuggageWeightCard({
                   type="button"
                   onClick={() => onChangeWeightMode(opt.key)}
                   aria-pressed={active}
-                  className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer"
+                  className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
                   style={
                     active
                       ? {
@@ -238,20 +231,24 @@ export function LuggageWeightCard({
           </div>
         </div>
 
-        <div className="space-y-4">
-          {/* Check-In 20.0 kg Bar */}
-          <div className="surface-subtle p-4 space-y-2">
+        <div className="space-y-5">
+          {/* Check-In 20.0 kg */}
+          <div className="space-y-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Luggage className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={2} />
-                <span className="text-sm font-bold text-[var(--text-primary)]">
+                <Luggage className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+                <span className="text-sm font-medium text-[var(--text-primary)]">
                   Check-In Suitcase
                 </span>
               </div>
               <div className="flex items-baseline gap-1.5 font-mono-data tabular-nums">
                 <span
-                  className="text-lg font-bold"
-                  style={{ color: toneColor(checkInStatus.tone) }}
+                  className="text-base sm:text-lg font-semibold"
+                  style={{
+                    color: checkInStatus.urgent
+                      ? 'var(--accent-urgent)'
+                      : 'var(--text-primary)',
+                  }}
                 >
                   {formatKg(checkInG)}
                 </span>
@@ -259,7 +256,7 @@ export function LuggageWeightCard({
               </div>
             </div>
 
-            <div className="h-2.5 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
+            <div className="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
               <motion.div
                 className="h-full rounded-full"
                 initial={false}
@@ -267,48 +264,55 @@ export function LuggageWeightCard({
                 transition={
                   prefersReduced
                     ? { duration: 0.01 }
-                    : { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
                 }
-                style={{ backgroundColor: toneColor(checkInStatus.tone) }}
+                style={{
+                  backgroundColor: checkInStatus.urgent
+                    ? 'var(--accent-urgent)'
+                    : 'var(--ink-solid-bg)',
+                }}
               />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span
-                className="flex items-center gap-1.5 font-medium"
+                className="flex items-center gap-1.5"
                 style={{
-                  color:
-                    checkInStatus.tone === 'emerald'
-                      ? 'var(--text-secondary)'
-                      : toneColor(checkInStatus.tone),
+                  color: checkInStatus.urgent
+                    ? 'var(--accent-urgent)'
+                    : 'var(--text-secondary)',
                 }}
               >
-                {checkInStatus.tone !== 'emerald' && (
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                {checkInStatus.urgent && (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                 )}
                 <span>{checkInStatus.message}</span>
               </span>
               {weightMode === 'packed' && (
-                <span className="text-[11px] font-mono-data text-[var(--text-muted)] tabular-nums">
+                <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
                   Full list: {formatKg(plannedCheckInG)}
                 </span>
               )}
             </div>
           </div>
 
-          {/* Carry-On 7.0 kg Bar */}
-          <div className="surface-subtle p-4 space-y-2">
+          {/* Carry-On 7.0 kg */}
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Backpack className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={2} />
-                <span className="text-sm font-bold text-[var(--text-primary)]">
+                <Backpack className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+                <span className="text-sm font-medium text-[var(--text-primary)]">
                   Carry-On Backpack
                 </span>
               </div>
               <div className="flex items-baseline gap-1.5 font-mono-data tabular-nums">
                 <span
-                  className="text-lg font-bold"
-                  style={{ color: toneColor(carryOnStatus.tone) }}
+                  className="text-base sm:text-lg font-semibold"
+                  style={{
+                    color: carryOnStatus.urgent
+                      ? 'var(--accent-urgent)'
+                      : 'var(--text-primary)',
+                  }}
                 >
                   {formatKg(carryOnG)}
                 </span>
@@ -316,7 +320,7 @@ export function LuggageWeightCard({
               </div>
             </div>
 
-            <div className="h-2.5 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
+            <div className="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
               <motion.div
                 className="h-full rounded-full"
                 initial={false}
@@ -324,29 +328,32 @@ export function LuggageWeightCard({
                 transition={
                   prefersReduced
                     ? { duration: 0.01 }
-                    : { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
+                    : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
                 }
-                style={{ backgroundColor: toneColor(carryOnStatus.tone) }}
+                style={{
+                  backgroundColor: carryOnStatus.urgent
+                    ? 'var(--accent-urgent)'
+                    : 'var(--ink-solid-bg)',
+                }}
               />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span
-                className="flex items-center gap-1.5 font-medium"
+                className="flex items-center gap-1.5"
                 style={{
-                  color:
-                    carryOnStatus.tone === 'emerald'
-                      ? 'var(--text-secondary)'
-                      : toneColor(carryOnStatus.tone),
+                  color: carryOnStatus.urgent
+                    ? 'var(--accent-urgent)'
+                    : 'var(--text-secondary)',
                 }}
               >
-                {carryOnStatus.tone !== 'emerald' && (
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />
+                {carryOnStatus.urgent && (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                 )}
                 <span>{carryOnStatus.message}</span>
               </span>
               {weightMode === 'packed' && (
-                <span className="text-[11px] font-mono-data text-[var(--text-muted)] tabular-nums">
+                <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
                   Full list: {formatKg(plannedCarryOnG)}
                 </span>
               )}

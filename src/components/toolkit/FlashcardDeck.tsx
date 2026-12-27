@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-  CheckCircle2,
+  Check,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -28,7 +28,6 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
   const [direction, setDirection] = useState<'en-to-jp' | 'jp-to-en'>('en-to-jp');
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => new Set());
 
-  // Sync deck order when filtered phrase set changes
   useEffect(() => {
     setDeckOrder(phrases.map((p) => p.id));
     setIndex(0);
@@ -56,11 +55,11 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
   if (!current) {
     return (
       <div className="surface-subtle p-6 text-center">
-        <p className="text-sm font-semibold text-[var(--text-primary)]">
+        <p className="text-sm font-medium text-[var(--text-primary)]">
           No phrases match this filter
         </p>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
-          Select another category or clear your search to study flashcards.
+          Select another category to study flashcards.
         </p>
       </div>
     );
@@ -126,7 +125,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                   setShowHint(false);
                 }}
                 aria-pressed={active}
-                className="min-h-[44px] px-3 rounded-[8px] text-xs font-semibold transition-colors cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
                 style={
                   active
                     ? {
@@ -146,9 +145,9 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           <button
             type="button"
             onClick={handleShuffle}
-            className="btn-secondary !text-xs !px-3"
+            className="btn-secondary !text-xs !px-3.5"
           >
-            <Shuffle className="w-3.5 h-3.5" strokeWidth={2} />
+            <Shuffle className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.9} />
             <span>Shuffle</span>
           </button>
 
@@ -160,19 +159,19 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                 setIndex(0);
                 setFlipped(false);
               }}
-              className="btn-secondary !text-xs !px-3"
+              className="btn-ghost !text-xs !px-3"
             >
-              <RotateCcw className="w-3.5 h-3.5" strokeWidth={2} />
-              <span>Reset Mastery</span>
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.9} />
+              <span>Reset</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Mastery Progress Strip */}
-      <div className="surface-subtle p-3.5 space-y-2">
+      {/* Calm Mastery Progress Strip */}
+      <div className="space-y-2">
         <div className="flex items-center justify-between text-xs tabular-nums">
-          <span className="font-semibold text-[var(--text-secondary)]">
+          <span className="text-[var(--text-secondary)]">
             Card{' '}
             <strong className="font-mono-data text-[var(--text-primary)]">
               {safeIndex + 1}
@@ -182,50 +181,47 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
               {orderedPhrases.length}
             </strong>
           </span>
-          <span className="font-mono-data font-semibold text-[var(--accent-emerald)]">
-            {masteredInDeck} / {orderedPhrases.length} mastered ({masteryPct}%)
+          <span className="font-mono-data text-[var(--text-muted)]">
+            {masteredInDeck}/{orderedPhrases.length} mastered ({masteryPct}%)
           </span>
         </div>
-        <div className="h-2 w-full rounded-full bg-[var(--bg-surface)] overflow-hidden">
+        <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
           <div
             className="h-full rounded-full transition-all duration-200"
             style={{
               width: `${masteryPct}%`,
-              backgroundColor: 'var(--accent-emerald)',
+              backgroundColor: 'var(--ink-solid-bg)',
             }}
           />
         </div>
       </div>
 
-      {/* Interactive Flashcard Stage */}
+      {/* Interactive Flashcard Stage (Zero Nested Interactive Controls) */}
       <div style={{ perspective: '1000px' }}>
-        <div className="surface-card p-6 sm:p-8 min-h-[290px] flex flex-col justify-between gap-4">
-          {/* Card top bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+        <div className="surface-subtle p-5 sm:p-7 min-h-[290px] flex flex-col justify-between gap-4">
+          {/* Top metadata row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-[var(--text-muted)] font-medium">
               {current.category}
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 text-[var(--text-muted)]">
               {isMastered && (
-                <span
-                  className="text-xs font-semibold px-2.5 py-1 rounded-lg flex items-center gap-1"
-                  style={{
-                    backgroundColor: 'var(--accent-emerald-soft)',
-                    color: 'var(--accent-emerald)',
-                  }}
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                  <Check
+                    className="w-3.5 h-3.5"
+                    strokeWidth={2.3}
+                    style={{ color: 'var(--accent-done)' }}
+                  />
                   <span>Mastered</span>
+                  <span>·</span>
                 </span>
               )}
-              <span className="text-xs font-medium text-[var(--text-muted)]">
-                {flipped ? 'Answer' : 'Prompt · Tap card to flip'}
-              </span>
+              <span>{flipped ? 'Answer' : 'Tap card to reveal'}</span>
             </div>
           </div>
 
-          {/* Dedicated Flip Button Region (sibling to footer toolbar — zero nested interactive controls) */}
+          {/* Dedicated Flip Button Region (Sibling to Footer Toolbar) */}
           <button
             type="button"
             onClick={() => setFlipped((f) => !f)}
@@ -235,36 +231,36 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                 ? `Flashcard back showing answer for ${current.english}. Activate to flip back.`
                 : `Flashcard front for ${current.english}. Activate to reveal answer.`
             }
-            className="w-full flex-1 min-h-[164px] rounded-[10px] px-3 py-4 flex flex-col items-center justify-center text-center hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer select-none"
+            className="w-full flex-1 min-h-[168px] rounded-[10px] px-4 py-5 flex flex-col items-center justify-center text-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] transition-colors cursor-pointer select-none"
           >
             <AnimatePresence mode="wait" initial={false}>
               {!flipped ? (
                 <motion.div
                   key={`front-${current.id}-${direction}`}
-                  initial={prefersReduced ? false : { opacity: 0, rotateX: -12 }}
+                  initial={prefersReduced ? false : { opacity: 0, rotateX: -10 }}
                   animate={{ opacity: 1, rotateX: 0 }}
-                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, rotateX: 12 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, rotateX: 10 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="space-y-3 w-full"
                 >
                   {direction === 'en-to-jp' ? (
                     <>
-                      <p className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-snug max-w-xl mx-auto">
+                      <p className="text-xl sm:text-2xl font-semibold text-[var(--text-primary)] leading-snug max-w-xl mx-auto">
                         {current.english}
                       </p>
                       {showHint ? (
-                        <p className="text-sm font-mono-data text-[var(--accent-emerald)]">
+                        <p className="text-sm text-[var(--text-secondary)]">
                           {current.romaji}
                         </p>
                       ) : (
                         <p className="text-xs text-[var(--text-muted)]">
-                          How do you say this naturally in Osaka?
+                          Say it aloud in Japanese, then tap to check
                         </p>
                       )}
                     </>
                   ) : (
                     <>
-                      <p className="font-jp text-2xl sm:text-3xl font-bold text-[var(--text-primary)] leading-snug">
+                      <p className="font-jp text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] leading-snug">
                         {current.japanese}
                       </p>
                       {showHint && (
@@ -272,7 +268,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                           <p className="font-jp text-sm text-[var(--text-secondary)]">
                             {current.kana}
                           </p>
-                          <p className="text-xs font-mono-data text-[var(--accent-emerald)]">
+                          <p className="text-xs text-[var(--text-muted)]">
                             {current.romaji}
                           </p>
                         </div>
@@ -283,25 +279,25 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
               ) : (
                 <motion.div
                   key={`back-${current.id}-${direction}`}
-                  initial={prefersReduced ? false : { opacity: 0, rotateX: 12 }}
+                  initial={prefersReduced ? false : { opacity: 0, rotateX: 10 }}
                   animate={{ opacity: 1, rotateX: 0 }}
-                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, rotateX: -12 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  exit={prefersReduced ? { opacity: 0 } : { opacity: 0, rotateX: -10 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="space-y-2.5 w-full"
                 >
-                  <p className="font-jp text-2xl sm:text-3xl font-bold text-[var(--text-primary)] leading-snug">
+                  <p className="font-jp text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] leading-snug">
                     {current.japanese}
                   </p>
                   <p className="font-jp text-sm text-[var(--text-secondary)]">
                     {current.kana}
                   </p>
-                  <p className="text-sm font-mono-data font-semibold text-[var(--accent-emerald)]">
+                  <p className="text-sm text-[var(--text-secondary)]">
                     {current.romaji}
                   </p>
-                  <p className="text-sm font-semibold text-[var(--text-primary)] pt-1">
+                  <p className="text-sm font-medium text-[var(--text-primary)] pt-1">
                     {current.english}
                   </p>
-                  <p className="text-xs text-[var(--text-secondary)] max-w-lg mx-auto">
+                  <p className="text-xs text-[var(--text-muted)] max-w-lg mx-auto">
                     {current.contextNote}
                   </p>
                 </motion.div>
@@ -309,24 +305,26 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             </AnimatePresence>
           </button>
 
-          {/* Card Footer Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-subtle)]">
+          {/* Footer Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => speech.speak(current.id, current.japanese, 0.95)}
-                className={isSpeaking ? 'btn-emerald !text-xs !px-3.5' : 'btn-secondary !text-xs !px-3.5'}
+                className={
+                  isSpeaking ? 'btn-primary !text-xs !px-3.5' : 'btn-secondary !text-xs !px-3.5'
+                }
                 aria-label={`Speak ${current.english} in Japanese`}
               >
                 {isSpeaking ? (
                   <>
-                    <VolumeX className="w-4 h-4" strokeWidth={2} />
+                    <VolumeX className="w-4 h-4" strokeWidth={1.9} />
                     <span>Stop</span>
                   </>
                 ) : (
                   <>
-                    <Volume2 className="w-4 h-4" strokeWidth={2} />
-                    <span>Speak JP</span>
+                    <Volume2 className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.9} />
+                    <span>Speak</span>
                   </>
                 )}
               </button>
@@ -337,18 +335,19 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                 className="btn-secondary !text-xs !px-3"
                 aria-label={`Speak ${current.english} slowly in Japanese`}
               >
-                <span className="font-mono-data">0.7× Slow</span>
+                <span className="font-mono-data">0.7×</span>
+                <span>Slow</span>
               </button>
 
               {!flipped && (
                 <button
                   type="button"
                   onClick={() => setShowHint((h) => !h)}
-                  className="btn-secondary !text-xs !px-3"
+                  className="btn-ghost !text-xs !px-3"
                   aria-pressed={showHint}
                 >
-                  <Eye className="w-3.5 h-3.5" strokeWidth={2} />
-                  <span>{showHint ? 'Hide Hint' : 'Romaji Hint'}</span>
+                  <Eye className="w-3.5 h-3.5" strokeWidth={1.9} />
+                  <span>{showHint ? 'Hide Hint' : 'Hint'}</span>
                 </button>
               )}
             </div>
@@ -373,7 +372,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             aria-label="Previous flashcard"
             className="btn-secondary !px-3.5"
           >
-            <ChevronLeft className="w-4 h-4" strokeWidth={2.2} />
+            <ChevronLeft className="w-4 h-4" strokeWidth={2} />
             <span>Prev</span>
           </button>
           <button
@@ -383,7 +382,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             className="btn-secondary !px-3.5"
           >
             <span>Next</span>
-            <ChevronRight className="w-4 h-4" strokeWidth={2.2} />
+            <ChevronRight className="w-4 h-4" strokeWidth={2} />
           </button>
         </div>
 
@@ -398,9 +397,9 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           <button
             type="button"
             onClick={() => markResult(true)}
-            className="btn-emerald !text-xs !px-4"
+            className="btn-primary !text-xs !px-4"
           >
-            <CheckCircle2 className="w-4 h-4" strokeWidth={2.2} />
+            <Check className="w-4 h-4" strokeWidth={2.2} />
             <span>Got It</span>
           </button>
         </div>
