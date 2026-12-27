@@ -35,6 +35,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
   const [flipped, setFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [direction, setDirection] = useState<'en-to-jp' | 'jp-to-en'>('en-to-jp');
+  const [speechSpeed, setSpeechSpeed] = useState<'normal' | 'slow'>('normal');
   const [masteredIds, setMasteredIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -54,6 +55,47 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
 
   const safeIndex = Math.min(index, Math.max(0, orderedPhrases.length - 1));
   const current = orderedPhrases[safeIndex];
+  const activeRate = speechSpeed === 'slow' ? 0.7 : 1.0;
+
+  useEffect(() => {
+    if (!current) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        setFlipped((f) => !f);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        speech.stop();
+        setIndex((i) => (i + 1) % orderedPhrases.length);
+        setFlipped(false);
+        setShowHint(false);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        speech.stop();
+        setIndex((i) => (i - 1 + orderedPhrases.length) % orderedPhrases.length);
+        setFlipped(false);
+        setShowHint(false);
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        speech.speak(current.id, current.japanese, activeRate);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeRate, current, orderedPhrases.length, speech]);
 
   const masteredInDeck = orderedPhrases.filter((p) => masteredIds.has(p.id)).length;
   const masteryPct =
@@ -319,7 +361,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => speech.speak(current.id, current.japanese, 0.95)}
+                onClick={() => speech.speak(current.id, current.japanese, activeRate)}
                 className={
                   isSpeaking ? 'btn-primary !text-xs !px-3.5' : 'btn-secondary !text-xs !px-3.5'
                 }
@@ -338,15 +380,40 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => speech.speak(`${current.id}-slow`, current.japanese, 0.68)}
-                className="btn-secondary !text-xs !px-3"
-                aria-label={`Speak ${current.english} slowly in Japanese`}
+              {/* 1.0× / 0.7× Speed Toggle */}
+              <div
+                className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5"
+                role="group"
+                aria-label="Speech speed"
               >
-                <span className="font-mono-data">0.7×</span>
-                <span>Slow</span>
-              </button>
+                {(
+                  [
+                    { key: 'normal', label: '1.0×' },
+                    { key: 'slow', label: '0.7×' },
+                  ] as const
+                ).map((spd) => {
+                  const active = speechSpeed === spd.key;
+                  return (
+                    <button
+                      key={spd.key}
+                      type="button"
+                      onClick={() => setSpeechSpeed(spd.key)}
+                      aria-pressed={active}
+                      className="min-h-[44px] min-w-[44px] px-2.5 rounded-[8px] text-xs font-mono-data font-medium transition-colors cursor-pointer"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--bg-active)',
+                              color: 'var(--text-primary)',
+                            }
+                          : { color: 'var(--text-muted)' }
+                      }
+                    >
+                      {spd.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               {!flipped && (
                 <button
@@ -413,6 +480,13 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           </button>
         </div>
       </div>
+
+      {/* Desktop Keyboard Shortcuts Legend */}
+      <p className="hidden md:block text-xs text-[var(--text-muted)] text-center">
+        Keyboard shortcuts: <span className="font-mono-data text-[var(--text-secondary)]">Space</span> flip ·{' '}
+        <span className="font-mono-data text-[var(--text-secondary)]">← / →</span> prev or next ·{' '}
+        <span className="font-mono-data text-[var(--text-secondary)]">S</span> speak Japanese
+      </p>
     </div>
   );
 }

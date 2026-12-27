@@ -1,0 +1,473 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CalendarDays,
+  CreditCard,
+  Languages,
+  LogOut,
+  MapPin,
+  Moon,
+  Printer,
+  Search,
+  Sun,
+  TrainFront,
+  Volume2,
+  Wallet,
+  X,
+} from 'lucide-react';
+import {
+  FREE_TIME_ROUTES,
+  ITINERARY_DAYS,
+  KEY_LOCATIONS,
+  PHRASEBOOK_ENTRIES,
+  type AppTab,
+  type ToolkitSubTab,
+} from '../data/tripData';
+import { useTripStore } from '../lib/store';
+
+interface CommandPaletteProps {
+  onNavigateTab: (tab: AppTab, subTab?: ToolkitSubTab) => void;
+}
+
+interface PaletteItem {
+  id: string;
+  group: 'Quick Actions' | '13-Day Schedule' | 'Trains & Places' | 'Japanese Phrases';
+  title: string;
+  subtitle: string;
+  meta?: string;
+  searchText: string;
+  speakJp?: string;
+  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget';
+  onSelect: () => void;
+}
+
+function speakJapaneseText(text: string): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'ja-JP';
+    utterance.rate = 0.92;
+    const voices = window.speechSynthesis.getVoices();
+    const jpVoice = voices.find((v) => v.lang.toLowerCase().startsWith('ja'));
+    if (jpVoice) utterance.voice = jpVoice;
+    window.speechSynthesis.speak(utterance);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
+  const {
+    commandPaletteOpen,
+    openCommandPalette,
+    closeCommandPalette,
+    setActiveDayId,
+    openFlywireDrawer,
+    openPrintSheet,
+    theme,
+    toggleTheme,
+    signOut,
+  } = useTripStore();
+
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  // Global Cmd+K / Ctrl+K shortcut (instant 0ms open — UX Law #20)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (commandPaletteOpen) {
+          closeCommandPalette();
+        } else {
+          openCommandPalette();
+        }
+      } else if (e.key === 'Escape' && commandPaletteOpen) {
+        e.preventDefault();
+        closeCommandPalette();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeCommandPalette, commandPaletteOpen, openCommandPalette]);
+
+  // Reset & focus immediately when opened
+  useEffect(() => {
+    if (commandPaletteOpen) {
+      setQuery('');
+      setSelectedIndex(0);
+      setSpeakingId(null);
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    }
+  }, [commandPaletteOpen]);
+
+  const allItems = useMemo<PaletteItem[]>(() => {
+    const actions: PaletteItem[] = [
+      {
+        id: 'act-flywire',
+        group: 'Quick Actions',
+        title: 'Open Flywire ¥85,000 Payment Guide',
+        subtitle: 'Copy 85000 JPY and invoice WINTER2027 · Due Jan 9',
+        meta: 'Action',
+        searchText: 'flywire pay payment fee 85000 winter2027 invoice receipt',
+        icon: 'action',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('overview');
+          openFlywireDrawer();
+        },
+      },
+      {
+        id: 'act-print',
+        group: 'Quick Actions',
+        title: 'Print / Save Offline Pocket Cheat Sheet',
+        subtitle: '1-page PDF with dorm address, campus bus, trains, and 110/119',
+        meta: 'PDF',
+        searchText: 'print pdf cheat sheet offline pocket emergency address dorm',
+        icon: 'print',
+        onSelect: () => {
+          closeCommandPalette();
+          openPrintSheet();
+        },
+      },
+      {
+        id: 'act-split',
+        group: 'Quick Actions',
+        title: 'Split a Group Bill & Convert Yen',
+        subtitle: 'Divide restaurant totals for classmates and log your share',
+        meta: 'Budget',
+        searchText: 'split bill group dinner budget yen php converter expense csv',
+        icon: 'budget',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('budget');
+        },
+      },
+      {
+        id: 'act-theme',
+        group: 'Quick Actions',
+        title: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        subtitle: 'Change display appearance',
+        meta: theme === 'dark' ? 'Light' : 'Dark',
+        searchText: 'theme dark light mode appearance switch',
+        icon: 'theme',
+        onSelect: () => {
+          toggleTheme();
+          closeCommandPalette();
+        },
+      },
+      {
+        id: 'act-signout',
+        group: 'Quick Actions',
+        title: 'Sign Out',
+        subtitle: 'Lock trip info and return to sign-in page',
+        meta: 'Account',
+        searchText: 'sign out logout lock account',
+        icon: 'logout',
+        onSelect: () => {
+          closeCommandPalette();
+          void signOut();
+        },
+      },
+    ];
+
+    const days: PaletteItem[] = ITINERARY_DAYS.map((day) => ({
+      id: `day-${day.dateIso}`,
+      group: '13-Day Schedule',
+      title: `Day ${day.dayNumber} · ${day.shortDate} (${day.weekday}) — ${day.title}`,
+      subtitle: `${day.freeTimePlan.area} · ${day.officialSessions.map((s) => s.title).join(', ')}`,
+      meta: day.shortDate,
+      searchText: `${day.title} ${day.shortDate} ${day.weekday} day ${day.dayNumber} ${day.freeTimePlan.area} ${day.freeTimePlan.headline} ${day.officialSessions.map((s) => `${s.title} ${s.instructor ?? ''} ${s.location}`).join(' ')}`.toLowerCase(),
+      icon: 'schedule',
+      onSelect: () => {
+        setActiveDayId(day.dateIso);
+        closeCommandPalette();
+        onNavigateTab('itinerary');
+      },
+    }));
+
+    const places: PaletteItem[] = Object.values(KEY_LOCATIONS).map((loc) => ({
+      id: `loc-${loc.id}`,
+      group: 'Trains & Places',
+      title: `${loc.nameEn} (${loc.label})`,
+      subtitle: `${loc.nameJp} · ${loc.stationNote}`,
+      meta: 'Address',
+      searchText: `${loc.label} ${loc.nameEn} ${loc.nameJp} ${loc.addressEn} ${loc.addressJp} ${loc.stationNote} noe dorm campus airport kix setsunan`.toLowerCase(),
+      icon: 'place',
+      onSelect: () => {
+        closeCommandPalette();
+        onNavigateTab('transit');
+      },
+    }));
+
+    const routes: PaletteItem[] = FREE_TIME_ROUTES.map((r) => ({
+      id: `route-${r.id}`,
+      group: 'Trains & Places',
+      title: r.destination,
+      subtitle: `${r.routeSummary} · ~${r.durationMin}`,
+      meta: `¥${r.fareJpy}`,
+      searchText: `${r.destination} ${r.destinationJp} ${r.area} ${r.routeSummary} ${r.bestFor} ${r.linkedDay ?? ''}`.toLowerCase(),
+      icon: 'transit',
+      onSelect: () => {
+        closeCommandPalette();
+        onNavigateTab('transit');
+      },
+    }));
+
+    const phrases: PaletteItem[] = PHRASEBOOK_ENTRIES.map((p) => ({
+      id: `phrase-${p.id}`,
+      group: 'Japanese Phrases',
+      title: p.english,
+      subtitle: `${p.japanese} · ${p.romaji}`,
+      meta: p.category,
+      searchText: `${p.english} ${p.japanese} ${p.kana} ${p.romaji} ${p.category} ${p.contextNote}`.toLowerCase(),
+      speakJp: p.japanese,
+      icon: 'phrase',
+      onSelect: () => {
+        closeCommandPalette();
+        onNavigateTab('toolkit', 'toolkit');
+      },
+    }));
+
+    return [...actions, ...days, ...places, ...routes, ...phrases];
+  }, [
+    closeCommandPalette,
+    onNavigateTab,
+    openFlywireDrawer,
+    openPrintSheet,
+    setActiveDayId,
+    signOut,
+    theme,
+    toggleTheme,
+  ]);
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      // Focused default view: Quick Actions + first 3 key schedule highlights + top 3 phrases
+      const quick = allItems.filter((i) => i.group === 'Quick Actions');
+      const keyDays = allItems.filter(
+        (i) =>
+          i.id === 'day-2027-01-17' ||
+          i.id === 'day-2027-01-21' ||
+          i.id === 'day-2027-01-24' ||
+          i.id === 'day-2027-01-26'
+      );
+      const topPlaces = allItems.filter(
+        (i) => i.id === 'loc-dorm' || i.id === 'loc-campus'
+      );
+      return [...quick, ...keyDays, ...topPlaces];
+    }
+
+    const terms = q.split(/\s+/).filter(Boolean);
+    return allItems
+      .filter((item) =>
+        terms.every(
+          (t) =>
+            item.title.toLowerCase().includes(t) ||
+            item.subtitle.toLowerCase().includes(t) ||
+            item.searchText.includes(t)
+        )
+      )
+      .slice(0, 18);
+  }, [allItems, query]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  const handleInputKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((prev) =>
+          filteredItems.length > 0 ? (prev + 1) % filteredItems.length : 0
+        );
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((prev) =>
+          filteredItems.length > 0
+            ? (prev - 1 + filteredItems.length) % filteredItems.length
+            : 0
+        );
+      } else if (e.key === 'Enter' && filteredItems[selectedIndex]) {
+        e.preventDefault();
+        filteredItems[selectedIndex].onSelect();
+      }
+    },
+    [filteredItems, selectedIndex]
+  );
+
+  // Scroll selected item into view when arrow-navigating
+  useEffect(() => {
+    if (!commandPaletteOpen || !listRef.current) return;
+    const el = listRef.current.querySelector<HTMLElement>(
+      `[data-palette-index="${selectedIndex}"]`
+    );
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [commandPaletteOpen, selectedIndex]);
+
+  if (!commandPaletteOpen) return null;
+
+  // Group results cleanly preserving order
+  const groups: { name: PaletteItem['group']; items: { item: PaletteItem; flatIndex: number }[] }[] = [];
+  filteredItems.forEach((item, idx) => {
+    let bucket = groups.find((g) => g.name === item.group);
+    if (!bucket) {
+      bucket = { name: item.group, items: [] };
+      groups.push(bucket);
+    }
+    bucket.items.push({ item, flatIndex: idx });
+  });
+
+  const renderIcon = (kind: PaletteItem['icon']) => {
+    switch (kind) {
+      case 'schedule':
+        return <CalendarDays className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'transit':
+        return <TrainFront className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'place':
+        return <MapPin className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'phrase':
+        return <Languages className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'print':
+        return <Printer className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'budget':
+        return <Wallet className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'theme':
+        return theme === 'dark' ? (
+          <Sun className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+        ) : (
+          <Moon className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+        );
+      case 'logout':
+        return <LogOut className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      default:
+        return <CreditCard className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quick search and actions"
+    >
+      <div
+        onClick={closeCommandPalette}
+        className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+      />
+
+      <div className="relative z-10 w-full max-w-xl surface-modal overflow-hidden flex flex-col max-h-[76dvh]">
+        {/* Search Bar */}
+        <div className="flex items-center gap-3 px-4 border-b border-[var(--border-subtle)]">
+          <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            placeholder="Search days, Uji, Noe Station, Japanese phrases, or actions…"
+            aria-label="Search trip guide"
+            className="flex-1 min-h-[52px] bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={closeCommandPalette}
+            aria-label="Close search"
+            className="min-w-[44px] min-h-[44px] -mr-2 inline-flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Results */}
+        <div ref={listRef} className="flex-1 overflow-y-auto p-2 space-y-3">
+          {groups.length === 0 ? (
+            <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+              No matching days, places, phrases, or actions for “{query}”.
+            </div>
+          ) : (
+            groups.map((group) => (
+              <div key={group.name} className="space-y-0.5">
+                <div className="px-3 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                  {group.name}
+                </div>
+                {group.items.map(({ item, flatIndex }) => {
+                  const isActive = flatIndex === selectedIndex;
+                  return (
+                    <div
+                      key={item.id}
+                      data-palette-index={flatIndex}
+                      onMouseEnter={() => setSelectedIndex(flatIndex)}
+                      className={`flex items-center gap-1 rounded-[10px] transition-colors ${
+                        isActive ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={item.onSelect}
+                        className="flex-1 min-w-0 min-h-[48px] px-3 py-2 text-left flex items-center gap-3 cursor-pointer"
+                      >
+                        {renderIcon(item.icon)}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            {item.title}
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] truncate font-jp mt-0.5">
+                            {item.subtitle}
+                          </div>
+                        </div>
+                        {item.meta && !item.speakJp && (
+                          <span className="font-mono-data text-[11px] text-[var(--text-muted)] shrink-0">
+                            {item.meta}
+                          </span>
+                        )}
+                      </button>
+
+                      {item.speakJp && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const ok = speakJapaneseText(item.speakJp!);
+                            if (ok) {
+                              setSpeakingId(item.id);
+                              window.setTimeout(
+                                () => setSpeakingId((cur) => (cur === item.id ? null : cur)),
+                                1800
+                              );
+                            }
+                          }}
+                          aria-label={`Speak Japanese: ${item.title}`}
+                          className="min-h-[44px] px-3 mr-1 rounded-[8px] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{speakingId === item.id ? 'Playing' : 'Speak JP'}</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Quiet Footer Hint */}
+        <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+          <span>↑↓ Navigate · Enter Open · Esc Close</span>
+          <span className="font-mono-data">⌘K / Ctrl+K</span>
+        </div>
+      </div>
+    </div>
+  );
+}

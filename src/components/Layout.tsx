@@ -7,10 +7,12 @@ import {
   LogOut,
   Luggage,
   Moon,
+  Search,
   Sun,
   TrainFront,
   User,
   Wallet,
+  WifiOff,
 } from 'lucide-react';
 import { PROGRAM_INFO, type AppTab } from '../data/tripData';
 import { useTripStore } from '../lib/store';
@@ -92,10 +94,13 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     profile,
     syncStatus,
     openAuthModal,
+    openCommandPalette,
     signOut,
     theme,
     toggleTheme,
     checklist,
+    liveWeather,
+    isOffline,
   } = useTripStore();
 
   const [now, setNow] = useState<Date>(() => new Date());
@@ -165,14 +170,13 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         : 'Saved online';
 
   return (
-    <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)] no-print">
       {/* Desktop Left Navigation Rail */}
       <aside
         aria-label="Primary navigation"
         className="hidden lg:flex lg:flex-col lg:w-[236px] lg:shrink-0 lg:sticky lg:top-0 lg:h-[100dvh] border-r border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-5 justify-between"
       >
         <div className="space-y-6">
-          {/* Brand Header */}
           <button
             type="button"
             onClick={() => onSelectTab('overview')}
@@ -189,7 +193,6 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
             </div>
           </button>
 
-          {/* Clean Monochrome Navigation */}
           <nav className="space-y-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -269,9 +272,22 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
+        {/* Quiet Monochrome Offline Bar (visible ONLY when offline) */}
+        {isOffline && (
+          <div
+            role="status"
+            className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs"
+          >
+            <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 py-2 flex items-center gap-2">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+              <span>Offline · Showing saved trip info</span>
+            </div>
+          </div>
+        )}
+
         {/* Quiet, Borderless-Readout Sticky Header */}
         <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
-          <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-4">
+          <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-3">
             {/* Mobile Brand */}
             <button
               type="button"
@@ -284,7 +300,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               </span>
             </button>
 
-            {/* Plain-Text Inline Time & Countdown Readout */}
+            {/* Plain-Text Inline Time, Live Osaka Temp & Countdown Readout */}
             <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--text-muted)] whitespace-nowrap shrink-0">
               <span>
                 Osaka{' '}
@@ -293,6 +309,17 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 </span>{' '}
                 JST
               </span>
+              {liveWeather && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className="font-mono-data font-medium text-[var(--text-secondary)]"
+                    title={`${liveWeather.condition} in Osaka`}
+                  >
+                    {liveWeather.tempC}°C
+                  </span>
+                </>
+              )}
               <span className="hidden xl:inline" aria-hidden="true">
                 ·
               </span>
@@ -306,11 +333,24 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               </span>
             </div>
 
-            {/* Right Minimal Controls */}
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Right Minimal Controls: Search ⌘K + Theme (mobile) + Account */}
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <span className="sm:hidden font-mono-data text-xs text-[var(--text-muted)] whitespace-nowrap pr-1">
                 {countdownText}
               </span>
+
+              <button
+                type="button"
+                onClick={openCommandPalette}
+                aria-label="Open quick search (Cmd+K)"
+                className="min-h-[44px] min-w-[44px] sm:px-3 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                <span className="hidden md:inline">Search</span>
+                <kbd className="hidden md:inline font-mono-data text-[10.5px] text-[var(--text-muted)]">
+                  ⌘K
+                </kbd>
+              </button>
 
               <button
                 type="button"

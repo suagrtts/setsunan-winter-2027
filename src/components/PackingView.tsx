@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  Backpack,
   BatteryWarning,
   Check,
   ChevronDown,
@@ -37,6 +38,64 @@ const PACKING_CATEGORY_LABELS: Record<PackingCategory, string> = {
 };
 
 const QUICK_WEIGHTS_G = [100, 250, 500, 1000];
+
+const DAYPACK_STORAGE_KEY = 'w27_field_trip_daypack_v1';
+
+interface DaypackEssential {
+  id: string;
+  label: string;
+  detail: string;
+}
+
+const DAYPACK_ESSENTIALS: DaypackEssential[] = [
+  {
+    id: 'icoca',
+    label: 'ICOCA / Welcome Suica',
+    detail: 'Check balance before leaving Noe Station',
+  },
+  {
+    id: 'powerbank',
+    label: 'Power Bank + Cable',
+    detail: 'Cold Osaka air drains phone batteries quickly',
+  },
+  {
+    id: 'gloves_scarf',
+    label: 'Gloves & Scarf',
+    detail: 'Strong river & coastal wind in Uji and Awaji Island',
+  },
+  {
+    id: 'passport',
+    label: 'Physical Passport',
+    detail: 'Required by law & needed for 10% Tax-Free shopping',
+  },
+  {
+    id: 'cash_coins',
+    label: '¥3,000–¥5,000 Cash & Coins',
+    detail: 'For Uji matcha stalls, shrines, and small local shops',
+  },
+  {
+    id: 'umbrella',
+    label: 'Folding Umbrella',
+    detail: 'Light winter drizzle protection on full-day trips',
+  },
+];
+
+const BAG_FILTER_OPTIONS: Array<{ key: 'all' | PackingItem['bag']; label: string }> = [
+  { key: 'all', label: 'All Bags' },
+  { key: 'check-in', label: 'Check-In' },
+  { key: 'carry-on', label: 'Carry-On' },
+  { key: 'worn', label: 'Wearing' },
+];
+
+function readDaypackChecked(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(DAYPACK_STORAGE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
 
 function formatItemWeight(grams: number): string {
   if (grams <= 0) return '0g';
@@ -75,13 +134,31 @@ export function PackingView() {
   const prefersReduced = useReducedMotion();
 
   const [weightMode, setWeightMode] = useState<'packed' | 'all'>('packed');
+  const [selectedBag, setSelectedBag] = useState<'all' | PackingItem['bag']>('all');
   const [selectedCategory, setSelectedCategory] = useState<'All' | PackingCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [unpackedOnly, setUnpackedOnly] = useState(false);
   const [essentialsOnly, setEssentialsOnly] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [remindersOpen, setRemindersOpen] = useState(false);
+  const [daypackOpen, setDaypackOpen] = useState(false);
+  const [daypackChecked, setDaypackChecked] =
+    useState<Record<string, boolean>>(readDaypackChecked);
   const [addFormOpen, setAddFormOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DAYPACK_STORAGE_KEY, JSON.stringify(daypackChecked));
+    } catch {
+      // ignore storage errors
+    }
+  }, [daypackChecked]);
+
+  const daypackDoneCount = DAYPACK_ESSENTIALS.filter((d) => daypackChecked[d.id]).length;
+
+  const toggleDaypackItem = (id: string) => {
+    setDaypackChecked((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   // Quick-add custom item state
   const [newTitle, setNewTitle] = useState('');
@@ -95,6 +172,7 @@ export function PackingView() {
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return packingItems.filter((item) => {
+      if (selectedBag !== 'all' && item.bag !== selectedBag) return false;
       if (selectedCategory !== 'All' && item.category !== selectedCategory) return false;
       if (unpackedOnly && item.isPacked) return false;
       if (essentialsOnly && !item.isEssential) return false;
@@ -104,7 +182,7 @@ export function PackingView() {
       }
       return true;
     });
-  }, [essentialsOnly, packingItems, searchQuery, selectedCategory, unpackedOnly]);
+  }, [essentialsOnly, packingItems, searchQuery, selectedBag, selectedCategory, unpackedOnly]);
 
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,6 +305,107 @@ export function PackingView() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      {/* Collapsible Field Trip Daypack Check (Uji & Awaji) */}
+      <section aria-label="Field Trip Daypack Check" className="surface-card p-5 sm:p-6 min-w-0">
+        <button
+          type="button"
+          onClick={() => setDaypackOpen((v) => !v)}
+          aria-expanded={daypackOpen}
+          className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Backpack
+              className="w-4 h-4 mt-0.5 text-[var(--text-muted)] shrink-0"
+              strokeWidth={1.9}
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Field Trip Daypack (Uji & Awaji)
+                </h2>
+                <span className="text-xs font-mono-data tabular-nums text-[var(--text-muted)]">
+                  {daypackDoneCount}/{DAYPACK_ESSENTIALS.length} ready
+                </span>
+              </div>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Quick morning check before leaving the dorm on excursion days
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+              daypackOpen ? 'rotate-180' : ''
+            }`}
+            strokeWidth={2}
+          />
+        </button>
+
+        {daypackOpen && (
+          <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {DAYPACK_ESSENTIALS.map((entry) => {
+                const checked = Boolean(daypackChecked[entry.id]);
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => toggleDaypackItem(entry.id)}
+                    aria-pressed={checked}
+                    className="min-h-[44px] p-3 rounded-[10px] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active)] transition-colors flex items-start gap-2.5 text-left cursor-pointer"
+                  >
+                    <span
+                      className="w-5 h-5 mt-0.5 rounded-[6px] border flex items-center justify-center shrink-0 transition-colors"
+                      style={
+                        checked
+                          ? {
+                              backgroundColor: 'var(--ink-solid-bg)',
+                              borderColor: 'var(--ink-solid-bg)',
+                              color: 'var(--ink-solid-fg)',
+                            }
+                          : {
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-strong)',
+                            }
+                      }
+                      aria-hidden="true"
+                    >
+                      {checked && <Check className="w-3.5 h-3.5" strokeWidth={2.5} />}
+                    </span>
+                    <div className="min-w-0">
+                      <span
+                        className={`text-sm font-medium block leading-snug ${
+                          checked
+                            ? 'line-through text-[var(--text-muted)]'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {entry.label}
+                      </span>
+                      <span className="text-xs text-[var(--text-muted)] block mt-0.5">
+                        {entry.detail}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {daypackDoneCount > 0 && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDaypackChecked({})}
+                  className="btn-ghost !text-xs !px-3"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.9} />
+                  <span>Clear daypack check</span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </section>
 
@@ -395,18 +574,60 @@ export function PackingView() {
           </form>
         )}
 
-        {/* Calm Neutral Category Tabs + Search + Quick Filters */}
+        {/* Bag-by-Bag Filter + Category Tabs + Search + Quick Filters */}
         <div className="space-y-3">
+          {/* Bag Filter Row */}
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter packing list by bag"
+          >
+            {BAG_FILTER_OPTIONS.map((opt) => {
+              const count =
+                opt.key === 'all'
+                  ? packingItems.length
+                  : packingItems.filter((i) => i.bag === opt.key).length;
+              const active = selectedBag === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setSelectedBag(opt.key)}
+                  aria-pressed={active}
+                  className="min-h-[44px] px-3.5 rounded-[10px] border text-xs font-medium whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--bg-active)',
+                          borderColor: 'var(--border-strong)',
+                          color: 'var(--text-primary)',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--text-secondary)',
+                        }
+                  }
+                >
+                  <span>{opt.label}</span>
+                  <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div
             className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
             role="tablist"
             aria-label="Filter packing list by category"
           >
             {(['All', ...PACKING_CATEGORIES] as const).map((cat) => {
-              const subset =
-                cat === 'All'
-                  ? packingItems
-                  : packingItems.filter((i) => i.category === cat);
+              const subset = packingItems.filter((i) => {
+                if (selectedBag !== 'all' && i.bag !== selectedBag) return false;
+                return cat === 'All' || i.category === cat;
+              });
               const done = subset.filter((i) => i.isPacked).length;
               const active = selectedCategory === cat;
               return (

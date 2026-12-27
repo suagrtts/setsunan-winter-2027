@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarPlus,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -17,11 +19,34 @@ import {
   type ToolkitSubTab,
 } from '../data/tripData';
 import { useTripStore } from '../lib/store';
+import { downloadTripCalendarIcs } from '../lib/calendarExport';
 import { FreeDayPoll } from './itinerary/FreeDayPoll';
 import { DayNotesSection } from './itinerary/DayNotesSection';
 
 interface ItineraryViewProps {
   onNavigateTab?: (tab: AppTab, subTab?: ToolkitSubTab) => void;
+}
+
+type DayFilterId = 'all' | 'classes' | 'trips-events' | 'free';
+
+const DAY_FILTERS: { id: DayFilterId; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'classes', label: 'Classes' },
+  { id: 'trips-events', label: 'Trips & Events' },
+  { id: 'free', label: 'Free Time' },
+];
+
+const VISITED_SPOTS_STORAGE_KEY = 'w27_visited_spots_v1';
+
+function readVisitedSpots(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(VISITED_SPOTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, boolean>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function getDayCategoryLabel(dayType: ItineraryDay['dayType']): string {
@@ -43,6 +68,31 @@ function getDayCategoryLabel(dayType: ItineraryDay['dayType']): string {
   }
 }
 
+function matchesDayFilter(day: ItineraryDay, filter: DayFilterId): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'classes') {
+    return (
+      day.dayType === 'class' ||
+      day.officialSessions.some((s) => s.kind === 'academic')
+    );
+  }
+  if (filter === 'trips-events') {
+    return (
+      day.dayType === 'field-trip' ||
+      day.dayType === 'culture' ||
+      day.dayType === 'graduation'
+    );
+  }
+  return (
+    day.dayType === 'free-day' ||
+    day.dayType === 'arrival' ||
+    day.dayType === 'departure' ||
+    day.officialSessions.some((s) =>
+      s.title.toLowerCase().includes('free time')
+    )
+  );
+}
+
 function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
   switch (kind) {
     case 'trip':
@@ -58,13 +108,75 @@ function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
 
 export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { dayNotes, pollVotes, fxRate } = useTripStore();
+  const { dayNotes, pollVotes, fxRate, activeDayId, setActiveDayId } =
+    useTripStore();
 
-  const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+  const [dayFilter, setDayFilter] = useState<DayFilterId>('all');
+  const [selectedDateIso, setSelectedDateIso] = useState<string>(() => {
+    if (
+      activeDayId &&
+      ITINERARY_DAYS.some((day) => day.dateIso === activeDayId)
+    ) {
+      return activeDayId;
+    }
+    return ITINERARY_DAYS[0].dateIso;
+  });
   const [pollExpandedElsewhere, setPollExpandedElsewhere] = useState(false);
+  const [calendarDownloaded, setCalendarDownloaded] = useState(false);
+  const [visitedSpots, setVisitedSpots] = useState<Record<string, boolean>>(() =>
+    readVisitedSpots()
+  );
+
+  // Sync when deep-linked from Command Palette (⌘K)
+  useEffect(() => {
+    if (!activeDayId) return;
+    if (ITINERARY_DAYS.some((d) => d.dateIso === activeDayId)) {
+      setDayFilter('all');
+      setSelectedDateIso(activeDayId);
+    }
+  }, [activeDayId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        VISITED_SPOTS_STORAGE_KEY,
+        JSON.stringify(visitedSpots)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [visitedSpots]);
+
+  const filteredDays = useMemo(
+    () => ITINERARY_DAYS.filter((day) => matchesDayFilter(day, dayFilter)),
+    [dayFilter]
+  );
+
+  const selectedDayIndex = useMemo(() => {
+    const idx = ITINERARY_DAYS.findIndex((d) => d.dateIso === selectedDateIso);
+    return idx >= 0 ? idx : 0;
+  }, [selectedDateIso]);
 
   const selectedDay = ITINERARY_DAYS[selectedDayIndex] ?? ITINERARY_DAYS[0];
   const dayCategoryLabel = getDayCategoryLabel(selectedDay.dayType);
+
+  const selectDay = (dateIso: string) => {
+    setSelectedDateIso(dateIso);
+    setActiveDayId(dateIso);
+  };
+
+  const handleFilterChange = (nextFilter: DayFilterId) => {
+    setDayFilter(nextFilter);
+    const matching = ITINERARY_DAYS.filter((day) =>
+      matchesDayFilter(day, nextFilter)
+    );
+    if (
+      matching.length > 0 &&
+      !matching.some((d) => d.dateIso === selectedDay.dateIso)
+    ) {
+      selectDay(matching[0].dateIso);
+    }
+  };
 
   const notesCountByDate = useMemo(() => {
     const map: Record<string, number> = {};
@@ -75,18 +187,34 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   }, [dayNotes]);
 
   const handleJumpToFreeDay = () => {
-    const freeIdx = ITINERARY_DAYS.findIndex((d) => d.hasFreeDayPoll);
-    if (freeIdx >= 0) setSelectedDayIndex(freeIdx);
+    const freeDay = ITINERARY_DAYS.find((d) => d.hasFreeDayPoll);
+    if (freeDay) {
+      setDayFilter('all');
+      selectDay(freeDay.dateIso);
+    }
   };
 
   const handleStepDay = (delta: number) => {
-    setSelectedDayIndex((prev) => {
-      const next = prev + delta;
-      if (next < 0) return 0;
-      if (next >= ITINERARY_DAYS.length) return ITINERARY_DAYS.length - 1;
-      return next;
-    });
+    const nextIdx = selectedDayIndex + delta;
+    if (nextIdx < 0 || nextIdx >= ITINERARY_DAYS.length) return;
+    setDayFilter('all');
+    selectDay(ITINERARY_DAYS[nextIdx].dateIso);
   };
+
+  const handleExportCalendar = () => {
+    downloadTripCalendarIcs();
+    setCalendarDownloaded(true);
+    window.setTimeout(() => setCalendarDownloaded(false), 2400);
+  };
+
+  const toggleVisitedSpot = (dateIso: string, spotIdx: number) => {
+    const key = `${dateIso}::${spotIdx}`;
+    setVisitedSpots((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const visitedCountForDay = selectedDay.freeTimePlan.highlights.filter(
+    (_hl, idx) => Boolean(visitedSpots[`${selectedDay.dateIso}::${idx}`])
+  ).length;
 
   const commutePhp = Math.round(selectedDay.commuteCostJpy * fxRate);
   const isCriticalCold = Boolean(
@@ -114,6 +242,24 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCalendar}
+            className="btn-secondary"
+          >
+            {calendarDownloaded ? (
+              <>
+                <Check className="w-4 h-4 text-[var(--accent-done)]" strokeWidth={2.2} />
+                <span>Calendar Downloaded</span>
+              </>
+            ) : (
+              <>
+                <CalendarPlus className="w-4 h-4" strokeWidth={1.9} />
+                <span>Add to Calendar (.ics)</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={handleJumpToFreeDay}
@@ -153,15 +299,48 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         </div>
       </div>
 
-      {/* Mobile & Tablet Horizontal 13-Day Date Rail */}
+      {/* Quick Day Filters */}
+      <div
+        role="tablist"
+        aria-label="Filter schedule days"
+        className="flex flex-wrap items-center gap-2"
+      >
+        {DAY_FILTERS.map((f) => {
+          const active = dayFilter === f.id;
+          const count = ITINERARY_DAYS.filter((d) =>
+            matchesDayFilter(d, f.id)
+          ).length;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleFilterChange(f.id)}
+              className={`min-h-[44px] px-3.5 rounded-[10px] text-xs sm:text-sm font-medium border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                active
+                  ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent font-semibold'
+                  : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-default)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>{f.label}</span>
+              <span className="font-mono-data text-xs opacity-70 tabular-nums">
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Mobile & Tablet Horizontal Date Rail */}
       <div className="lg:hidden">
         <div
           role="tablist"
           aria-label="Choose a trip day"
           className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-1"
         >
-          {ITINERARY_DAYS.map((day, idx) => {
-            const active = idx === selectedDayIndex;
+          {filteredDays.map((day) => {
+            const active = day.dateIso === selectedDay.dateIso;
             const noteCount = notesCountByDate[day.dateIso] ?? 0;
 
             return (
@@ -170,7 +349,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setSelectedDayIndex(idx)}
+                onClick={() => selectDay(day.dateIso)}
                 className={`shrink-0 min-h-[60px] min-w-[74px] px-3 py-2 rounded-[10px] border text-left transition-colors flex flex-col justify-between cursor-pointer ${
                   active
                     ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent'
@@ -202,16 +381,17 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
 
       {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Desktop Vertical 13-Day Rail */}
+        {/* Desktop Vertical Date Rail */}
         <aside
           aria-label="13-day schedule list"
           className="hidden lg:block lg:col-span-4 xl:col-span-3 surface-card p-2 sticky top-20"
         >
           <div role="tablist" aria-orientation="vertical" className="space-y-0.5">
-            {ITINERARY_DAYS.map((day, idx) => {
-              const active = idx === selectedDayIndex;
+            {filteredDays.map((day, idx) => {
+              const active = day.dateIso === selectedDay.dateIso;
               const noteCount = notesCountByDate[day.dateIso] ?? 0;
-              const showWeekHeader = idx === 0 || day.dayNumber === 9;
+              const prevDay = idx > 0 ? filteredDays[idx - 1] : null;
+              const showWeekHeader = idx === 0 || (prevDay && prevDay.week !== day.week);
               const subLabel = getDayCategoryLabel(day.dayType);
 
               return (
@@ -234,7 +414,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setSelectedDayIndex(idx)}
+                    onClick={() => selectDay(day.dateIso)}
                     className={`relative w-full min-h-[48px] px-3 py-2 rounded-[10px] text-left transition-colors flex items-center gap-3 cursor-pointer ${
                       active
                         ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
@@ -446,37 +626,70 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 </div>
               </section>
 
-              {/* Afternoon Ideas + Personal Day Notes */}
+              {/* Interactive Afternoon Spot Checklist + Personal Day Notes */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 <section
                   aria-labelledby="freetime-plan-heading"
                   className="xl:col-span-7 surface-card p-6 space-y-4"
                 >
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium text-[var(--text-muted)]">
-                      Free-Time Idea · {selectedDay.freeTimePlan.area}
-                    </p>
-                    <h3
-                      id="freetime-plan-heading"
-                      className="text-lg font-semibold text-[var(--text-primary)]"
-                    >
-                      {selectedDay.freeTimePlan.headline}
-                    </h3>
-                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed pt-0.5">
-                      {selectedDay.freeTimePlan.summary}
-                    </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-medium text-[var(--text-muted)]">
+                        Free-Time Idea · {selectedDay.freeTimePlan.area}
+                      </p>
+                      <h3
+                        id="freetime-plan-heading"
+                        className="text-lg font-semibold text-[var(--text-primary)]"
+                      >
+                        {selectedDay.freeTimePlan.headline}
+                      </h3>
+                    </div>
+                    <span className="font-mono-data text-xs font-medium text-[var(--text-muted)] shrink-0 tabular-nums pt-0.5">
+                      {visitedCountForDay} / {selectedDay.freeTimePlan.highlights.length} visited
+                    </span>
                   </div>
 
-                  <ul className="space-y-2 pt-1">
-                    {selectedDay.freeTimePlan.highlights.map((hl) => (
-                      <li
-                        key={hl}
-                        className="flex items-start gap-2.5 text-sm text-[var(--text-primary)]"
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] mt-2 shrink-0" />
-                        <span>{hl}</span>
-                      </li>
-                    ))}
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    {selectedDay.freeTimePlan.summary}
+                  </p>
+
+                  {/* Checkable Afternoon Spots */}
+                  <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                    {selectedDay.freeTimePlan.highlights.map((hl, idx) => {
+                      const isChecked = Boolean(
+                        visitedSpots[`${selectedDay.dateIso}::${idx}`]
+                      );
+                      return (
+                        <li key={hl}>
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isChecked}
+                            onClick={() => toggleVisitedSpot(selectedDay.dateIso, idx)}
+                            className="w-full min-h-[44px] py-2.5 text-left flex items-start gap-3 hover:text-[var(--text-primary)] transition-colors cursor-pointer group"
+                          >
+                            <span
+                              className={`mt-0.5 w-5 h-5 rounded-[6px] border flex items-center justify-center shrink-0 transition-colors ${
+                                isChecked
+                                  ? 'bg-[var(--ink-solid-bg)] border-transparent text-[var(--ink-solid-fg)]'
+                                  : 'bg-[var(--bg-surface)] border-[var(--border-strong)] group-hover:border-[var(--text-primary)]'
+                              }`}
+                            >
+                              {isChecked && <Check className="w-3.5 h-3.5" strokeWidth={2.5} />}
+                            </span>
+                            <span
+                              className={`text-sm leading-snug ${
+                                isChecked
+                                  ? 'line-through text-[var(--text-muted)]'
+                                  : 'text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {hl}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
 
                   {/* How to Get There Box */}

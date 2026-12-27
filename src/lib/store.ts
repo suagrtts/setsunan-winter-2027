@@ -20,6 +20,13 @@ import {
   isSupabaseConfigured,
   supabase,
 } from './supabase';
+import {
+  fetchLiveJpyToPhp,
+  fetchOsakaWeather,
+  readCachedFx,
+  readCachedWeather,
+  type LiveWeatherData,
+} from './liveData';
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 export type ThemeMode = 'light' | 'dark';
@@ -144,6 +151,7 @@ const STORAGE_KEYS = {
   packingBagMap: 'kansai27_packing_bag_map',
   expenses: 'kansai27_expenses',
   fxRate: 'kansai27_fx_rate',
+  fxManual: 'kansai27_fx_manual',
   includeUsj: 'kansai27_include_usj',
   dayNotes: 'kansai27_day_notes',
   pollVotes: 'kansai27_poll_votes',
@@ -329,10 +337,30 @@ interface TripStoreValue {
   expenses: ExpenseItem[];
   fxRate: number;
   setFxRate: (rate: number) => void;
+  liveFxRate: number | null;
+  liveFxUpdatedAt: string | null;
+  liveFxLoading: boolean;
+  refreshLiveFx: (applyImmediately?: boolean) => Promise<void>;
   includeUsj: boolean;
   setIncludeUsj: (include: boolean) => void;
   addExpense: (input: NewExpenseInput) => void;
   deleteExpense: (id: string) => void;
+
+  // Live Weather, Offline & App Utilities
+  liveWeather: LiveWeatherData | null;
+  refreshLiveWeather: () => Promise<void>;
+  isOffline: boolean;
+  activeDayId: string | null;
+  setActiveDayId: (dateIso: string | null) => void;
+  commandPaletteOpen: boolean;
+  openCommandPalette: () => void;
+  closeCommandPalette: () => void;
+  printSheetOpen: boolean;
+  openPrintSheet: () => void;
+  closePrintSheet: () => void;
+  flywireDrawerOpen: boolean;
+  openFlywireDrawer: () => void;
+  closeFlywireDrawer: () => void;
 
   // Day Notes
   dayNotes: DayNoteItem[];
@@ -406,6 +434,20 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     const saved = readJson<number>(STORAGE_KEYS.fxRate, PROGRAM_INFO.defaultFxRate);
     return Number.isFinite(saved) && saved > 0.1 && saved < 2 ? saved : PROGRAM_INFO.defaultFxRate;
   });
+  const [liveFxRate, setLiveFxRate] = useState<number | null>(() => readCachedFx()?.rate ?? null);
+  const [liveFxUpdatedAt, setLiveFxUpdatedAt] = useState<string | null>(
+    () => readCachedFx()?.fetchedAt ?? null
+  );
+  const [liveFxLoading, setLiveFxLoading] = useState(false);
+
+  const [liveWeather, setLiveWeather] = useState<LiveWeatherData | null>(() => readCachedWeather());
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [activeDayId, setActiveDayId] = useState<string | null>(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [printSheetOpen, setPrintSheetOpen] = useState(false);
+  const [flywireDrawerOpen, setFlywireDrawerOpen] = useState(false);
 
   const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
     readJson<boolean>(STORAGE_KEYS.includeUsj, false)
@@ -1080,10 +1122,70 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setPackingItems(SEED_PACKING.map((item) => ({ ...item, isPacked: false })));
   }, []);
 
+  // Track browser online/offline state
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Fetch cached/live Osaka weather and JPY→PHP exchange rate ONLY after sign-in
+  const refreshLiveWeather = useCallback(async () => {
+    const data = await fetchOsakaWeather(true);
+    if (data) setLiveWeather(data);
+  }, []);
+
+  const refreshLiveFx = useCallback(async (applyImmediately = false) => {
+    setLiveFxLoading(true);
+    try {
+      const data = await fetchLiveJpyToPhp(true);
+      if (data) {
+        setLiveFxRate(data.rate);
+        setLiveFxUpdatedAt(data.fetchedAt);
+        const hasManual = readJson<boolean>(STORAGE_KEYS.fxManual, false);
+        if (applyImmediately || !hasManual) {
+          setFxRateState(data.rate);
+          if (applyImmediately) writeJson(STORAGE_KEYS.fxManual, false);
+        }
+      }
+    } finally {
+      setLiveFxLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+
+    void fetchOsakaWeather(false).then((data) => {
+      if (active && data) setLiveWeather(data);
+    });
+
+    void fetchLiveJpyToPhp(false).then((data) => {
+      if (!active || !data) return;
+      setLiveFxRate(data.rate);
+      setLiveFxUpdatedAt(data.fetchedAt);
+      const hasManual = readJson<boolean>(STORAGE_KEYS.fxManual, false);
+      if (!hasManual) {
+        setFxRateState(data.rate);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
   // Budget & Expense actions
   const setFxRate = useCallback((rate: number) => {
     if (Number.isFinite(rate) && rate > 0.05 && rate < 5) {
       setFxRateState(Number(rate.toFixed(4)));
+      writeJson(STORAGE_KEYS.fxManual, true);
     }
   }, []);
 
@@ -1382,10 +1484,28 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       expenses,
       fxRate,
       setFxRate,
+      liveFxRate,
+      liveFxUpdatedAt,
+      liveFxLoading,
+      refreshLiveFx,
       includeUsj,
       setIncludeUsj,
       addExpense,
       deleteExpense,
+      liveWeather,
+      refreshLiveWeather,
+      isOffline,
+      activeDayId,
+      setActiveDayId,
+      commandPaletteOpen,
+      openCommandPalette: () => setCommandPaletteOpen(true),
+      closeCommandPalette: () => setCommandPaletteOpen(false),
+      printSheetOpen,
+      openPrintSheet: () => setPrintSheetOpen(true),
+      closePrintSheet: () => setPrintSheetOpen(false),
+      flywireDrawerOpen,
+      openFlywireDrawer: () => setFlywireDrawerOpen(true),
+      closeFlywireDrawer: () => setFlywireDrawerOpen(false),
       dayNotes,
       addDayNote,
       deleteDayNote,
@@ -1401,6 +1521,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       activeVoterId,
+      activeDayId,
       addDayNote,
       addExpense,
       addPackingItem,
@@ -1411,20 +1532,30 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       checklist,
       cohortLoading,
       cohortMessages,
+      commandPaletteOpen,
       dayNotes,
       deleteCohortMessage,
       deleteDayNote,
       deleteExpense,
       deletePackingItem,
       expenses,
+      flywireDrawerOpen,
       fxRate,
       includeUsj,
+      isOffline,
+      liveFxLoading,
+      liveFxRate,
+      liveFxUpdatedAt,
+      liveWeather,
       myVoteOption,
       packingItems,
       pollLoading,
       pollVotes,
       postCohortMessage,
+      printSheetOpen,
       profile,
+      refreshLiveFx,
+      refreshLiveWeather,
       resetPackingItems,
       setFxRate,
       setIncludeUsj,

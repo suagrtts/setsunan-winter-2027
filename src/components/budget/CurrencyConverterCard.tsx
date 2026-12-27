@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import { ArrowLeftRight, Check, Plus, Receipt, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Check,
+  Plus,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
 import { PROGRAM_INFO } from '../../data/tripData';
 
 interface QuickChip {
@@ -30,12 +37,27 @@ interface CurrencyConverterCardProps {
   fxRate: number;
   onChangeFxRate: (rate: number) => void;
   onPrefillExpense: (amountJpy: number) => void;
+  liveFxRate?: number | null;
+  liveFxUpdatedAt?: string | null;
+  liveFxLoading?: boolean;
+  onRefreshLiveFx?: (applyImmediately?: boolean) => Promise<void>;
+}
+
+function formatFxUpdatedTime(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
 export function CurrencyConverterCard({
   fxRate,
   onChangeFxRate,
   onPrefillExpense,
+  liveFxRate = null,
+  liveFxUpdatedAt = null,
+  liveFxLoading = false,
+  onRefreshLiveFx,
 }: CurrencyConverterCardProps) {
   const [jpyStr, setJpyStr] = useState<string>('5500');
   const [phpStr, setPhpStr] = useState<string>(() => String(Math.round(5500 * fxRate)));
@@ -113,6 +135,9 @@ export function CurrencyConverterCard({
   const taxFreeSavingsJpy = Math.max(0, Math.round(numericJpy - taxFreeNetJpy));
   const taxFreeSavingsPhp = taxFreeSavingsJpy * fxRate;
   const remainingForTaxFree = Math.max(0, Math.ceil(TAX_FREE_THRESHOLD_JPY - numericJpy));
+  const updatedTimeLabel = formatFxUpdatedTime(liveFxUpdatedAt);
+  const liveDiffersFromCurrent =
+    liveFxRate !== null && Math.abs(liveFxRate - fxRate) >= 0.002;
 
   return (
     <section
@@ -130,7 +155,7 @@ export function CurrencyConverterCard({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 max-w-full">
           {rateEditing ? (
             <form
               onSubmit={(e) => {
@@ -191,8 +216,57 @@ export function CurrencyConverterCard({
               <RotateCcw className="w-4 h-4" strokeWidth={2} />
             </button>
           )}
+
+          {onRefreshLiveFx && !rateEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                void onRefreshLiveFx(true);
+              }}
+              disabled={liveFxLoading}
+              className="btn-secondary !text-xs !px-3 disabled:opacity-60"
+              aria-label="Refresh live JPY to PHP exchange rate"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-[var(--text-muted)] ${
+                  liveFxLoading ? 'animate-spin' : ''
+                }`}
+                strokeWidth={2}
+              />
+              <span>{liveFxLoading ? 'Updating…' : 'Refresh live rate'}</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Live rate info strip (quiet plain text) */}
+      {(liveFxRate !== null || updatedTimeLabel) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 -mt-3 text-xs text-[var(--text-muted)]">
+          <span className="tabular-nums">
+            {liveFxRate !== null ? (
+              <>
+                Live market rate:{' '}
+                <span className="font-mono-data text-[var(--text-secondary)]">
+                  ¥1 = ₱{liveFxRate.toFixed(4)}
+                </span>
+                {updatedTimeLabel ? ` · Updated ${updatedTimeLabel}` : ''}
+              </>
+            ) : (
+              'Using saved exchange rate'
+            )}
+          </span>
+
+          {liveDiffersFromCurrent && liveFxRate !== null && (
+            <button
+              type="button"
+              onClick={() => onChangeFxRate(liveFxRate)}
+              className="min-h-[44px] px-2 -my-2 text-xs font-medium text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
+            >
+              Use live rate
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Bidirectional Input Pair */}
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] items-center gap-3">

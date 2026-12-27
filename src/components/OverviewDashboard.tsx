@@ -6,13 +6,16 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  Cloud,
   Copy,
   CreditCard,
   ExternalLink,
   Luggage,
   PlaneLanding,
   PlaneTakeoff,
+  Printer,
   RotateCcw,
+  Send,
   TrainFront,
   Wallet,
   X,
@@ -126,6 +129,12 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     pollVotes,
     profile,
     updateProfile,
+    liveWeather,
+    postCohortMessage,
+    openPrintSheet,
+    flywireDrawerOpen,
+    openFlywireDrawer,
+    closeFlywireDrawer,
   } = useTripStore();
 
   const shouldReduceMotion = useReducedMotion();
@@ -136,7 +145,9 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   const [justCompletedKeys, setJustCompletedKeys] = useState<string[]>([]);
   const [undoToast, setUndoToast] = useState<{ itemKey: string; label: string } | null>(null);
   const [flightOpen, setFlightOpen] = useState(false);
-  const [flywireOpen, setFlywireOpen] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
+  const [flightShared, setFlightShared] = useState(false);
+  const [flightSharing, setFlightSharing] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [flywireStepsDone, setFlywireStepsDone] = useState<number[]>([]);
 
@@ -157,13 +168,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   }, []);
 
   useEffect(() => {
-    if (!flywireOpen) return;
+    if (!flywireDrawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFlywireOpen(false);
+      if (e.key === 'Escape') closeFlywireDrawer();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [flywireOpen]);
+  }, [closeFlywireDrawer, flywireDrawerOpen]);
 
   const countdown = useMemo(() => getCountdownParts(nowMs), [nowMs]);
 
@@ -331,6 +342,46 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     }, 60);
   };
 
+  const handleShareFlightToBoard = async () => {
+    if (!flightEta.hasSavedFlights || flightSharing) return;
+    setFlightSharing(true);
+    try {
+      const arrPart = profile.arrivalFlight.trim()
+        ? `Arriving Jan 17 on ${profile.arrivalFlight.trim().toUpperCase()} (${profile.arrivalTime || '15:30'} JST)`
+        : '';
+      const depPart = profile.departureFlight.trim()
+        ? `Departing Jan 29 on ${profile.departureFlight.trim().toUpperCase()} (${profile.departureTime || '16:45'} JST)`
+        : '';
+      const flightTag = [
+        profile.arrivalFlight.trim()
+          ? `Jan 17 · ${profile.arrivalFlight.trim().toUpperCase()} · ${profile.arrivalTime || '15:30'} KIX`
+          : '',
+        profile.departureFlight.trim()
+          ? `Jan 29 · ${profile.departureFlight.trim().toUpperCase()} · ${profile.departureTime || '16:45'}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' / ');
+
+      await postCohortMessage({
+        authorName: profile.displayName || 'CIT-U Student',
+        tag: 'Flights',
+        flightInfo: flightTag,
+        body: [
+          arrPart,
+          depPart,
+          'Happy to meet at KIX and ride the airport train to Noe together!',
+        ]
+          .filter(Boolean)
+          .join('. '),
+      });
+      setFlightShared(true);
+      window.setTimeout(() => setFlightShared(false), 3500);
+    } finally {
+      setFlightSharing(false);
+    }
+  };
+
   const flywireIsDone = Boolean(checklistModel.flywireItem?.isDone);
 
   return (
@@ -387,7 +438,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
           <div className="flex flex-wrap items-center gap-3">
             {heroCta ? (
               heroCta.kind === 'flywire' ? (
-                <button type="button" onClick={() => setFlywireOpen(true)} className="btn-primary">
+                <button type="button" onClick={openFlywireDrawer} className="btn-primary">
                   <CreditCard className="w-4 h-4" />
                   {heroCta.label}
                 </button>
@@ -439,7 +490,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             {heroCta?.kind !== 'flywire' && (
               <button
                 type="button"
-                onClick={() => setFlywireOpen(true)}
+                onClick={openFlywireDrawer}
                 className="btn-ghost text-xs sm:text-sm"
               >
                 {flywireIsDone ? (
@@ -466,6 +517,15 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={openPrintSheet}
+              className="btn-ghost text-xs sm:text-sm"
+            >
+              <Printer className="w-4 h-4 text-[var(--text-muted)]" />
+              Pocket PDF
+            </button>
           </div>
         </div>
 
@@ -508,7 +568,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                     {checklistModel.nextUrgent.opensFlywire ? (
                       <button
                         type="button"
-                        onClick={() => setFlywireOpen(true)}
+                        onClick={openFlywireDrawer}
                         className="btn-secondary"
                       >
                         Open payment steps
@@ -574,15 +634,76 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             </AnimatePresence>
           </div>
 
-          <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-            <span className="truncate">Dorm · Noe Station Exit 1 · 1–9°C in Jan</span>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('transit')}
-              className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline shrink-0 cursor-pointer"
-            >
-              Trains & Maps →
-            </button>
+          <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+              <button
+                type="button"
+                onClick={() => setWeatherOpen((v) => !v)}
+                aria-expanded={weatherOpen}
+                className="min-h-[44px] -my-2 -ml-2 px-2 rounded-[8px] inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer truncate"
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {liveWeather
+                    ? `Osaka now ${liveWeather.tempC}°C · ${liveWeather.condition}`
+                    : 'Dorm · Noe Station · 1–9°C in Jan'}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    weatherOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab('transit')}
+                className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline shrink-0 cursor-pointer"
+              >
+                Trains & Maps →
+              </button>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {weatherOpen && (
+                <motion.div
+                  initial={shouldReduceMotion ? false : { height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="surface-subtle p-3.5 mt-1 space-y-2.5 text-xs">
+                    {liveWeather ? (
+                      <>
+                        <div className="text-[var(--text-secondary)]">
+                          {liveWeather.layeringTip}
+                        </div>
+                        <div className="grid grid-cols-5 gap-1.5 pt-1 border-t border-[var(--border-subtle)]">
+                          {liveWeather.daily.map((d) => (
+                            <div key={d.dateIso} className="text-center py-1">
+                              <div className="text-[11px] text-[var(--text-muted)]">
+                                {d.weekday}
+                              </div>
+                              <div className="font-mono-data text-xs font-semibold text-[var(--text-primary)] mt-0.5">
+                                {d.maxC}°
+                              </div>
+                              <div className="font-mono-data text-[10.5px] text-[var(--text-muted)]">
+                                {d.minC}°
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[var(--text-secondary)]">
+                        January Osaka averages 8–10°C daytime highs and 1–3°C at night. Pack thermal
+                        base layers and a windproof coat for Uji and Awaji Island.
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </section>
@@ -685,7 +806,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                       {item.opensFlywire ? (
                         <button
                           type="button"
-                          onClick={() => setFlywireOpen(true)}
+                          onClick={openFlywireDrawer}
                           className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
                         >
                           Guide
@@ -794,7 +915,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                         {item.opensFlywire && (
                           <button
                             type="button"
-                            onClick={() => setFlywireOpen(true)}
+                            onClick={openFlywireDrawer}
                             className="btn-ghost text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
                           >
                             View guide
@@ -979,15 +1100,37 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
                   <span>Send your flight details to Ms. Jessa by Jan 12, 2027</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateTab('toolkit', 'cohort')}
-                    className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
-                  >
-                    Share on Group Board →
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {flightEta.hasSavedFlights && (
+                      <button
+                        type="button"
+                        onClick={() => void handleShareFlightToBoard()}
+                        disabled={flightSharing}
+                        className="btn-secondary min-h-[44px] px-3 text-xs"
+                      >
+                        {flightShared ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
+                            Posted to Group Board
+                          </>
+                        ) : (
+                          <>
+                            <Send className="w-3.5 h-3.5" />
+                            {flightSharing ? 'Posting…' : 'Share flight to Group Board'}
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('toolkit', 'cohort')}
+                      className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
+                    >
+                      Open Group Board →
+                    </button>
+                  </div>
                 </div>
               </div>
             </motion.div>
@@ -1094,7 +1237,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
       {/* Slide-Over Flywire ¥85,000 Payment Guide */}
       <AnimatePresence>
-        {flywireOpen && (
+        {flywireDrawerOpen && (
           <div
             className="fixed inset-0 z-50 flex justify-end"
             role="dialog"
@@ -1106,7 +1249,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              onClick={() => setFlywireOpen(false)}
+              onClick={closeFlywireDrawer}
               className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
             />
 
@@ -1136,7 +1279,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setFlywireOpen(false)}
+                  onClick={closeFlywireDrawer}
                   aria-label="Close Flywire guide"
                   className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                 >
@@ -1254,7 +1397,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                     type="button"
                     onClick={() => {
                       handleTaskToggle(checklistModel.flywireItem!);
-                      if (!flywireIsDone) setFlywireOpen(false);
+                      if (!flywireIsDone) closeFlywireDrawer();
                     }}
                     className="btn-secondary"
                   >

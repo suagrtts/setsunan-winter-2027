@@ -7,8 +7,11 @@ import {
   Circle,
   Copy,
   ExternalLink,
+  PlaneLanding,
+  PlaneTakeoff,
   Send,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { KEY_LOCATIONS, PROGRAM_INFO } from '../data/tripData';
 import {
@@ -21,6 +24,16 @@ type FilterTag = 'All' | 'Flights' | 'Meetup' | 'Food' | 'Question';
 
 const FILTER_TAGS: FilterTag[] = ['All', 'Flights', 'Meetup', 'Food', 'Question'];
 const COMPOSER_TAGS: CohortTag[] = ['Flights', 'Meetup', 'Food', 'Question', 'General'];
+
+interface RideShareEntry {
+  id: string;
+  studentName: string;
+  isYou: boolean;
+  arrivalSummary: string;
+  departureSummary: string;
+  arrivalMinutes: number | null;
+  rawInfo: string;
+}
 
 function cleanDefaultName(name: string): string {
   if (!name || name === 'CIT-U Delegate') return '';
@@ -49,6 +62,28 @@ function formatMessageTime(iso: string): string {
   }
 }
 
+function parseMinutesFromText(text: string): number | null {
+  const match = text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (!match) return null;
+  return Number.parseInt(match[1], 10) * 60 + Number.parseInt(match[2], 10);
+}
+
+function extractFlightSegments(rawInfo: string): {
+  arrival: string;
+  departure: string;
+  arrivalMin: number | null;
+} {
+  const parts = rawInfo.split(/\s*[·|]\s*/).map((s) => s.trim()).filter(Boolean);
+  const arrPart = parts.find((p) => /\b(arr|jan\s*17|landing|kix)/i.test(p));
+  const depPart = parts.find((p) => /\b(dep|jan\s*29|return|ceb)/i.test(p) && p !== arrPart);
+
+  const arrival = arrPart ?? rawInfo;
+  const departure = depPart ?? '';
+  const arrivalMin = parseMinutesFromText(arrival) ?? parseMinutesFromText(rawInfo);
+
+  return { arrival, departure, arrivalMin };
+}
+
 export function CohortHubView() {
   const prefersReducedMotion = useReducedMotion();
   const {
@@ -70,6 +105,8 @@ export function CohortHubView() {
   const [flightInfo, setFlightInfo] = useState('');
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [sharingFlight, setSharingFlight] = useState(false);
+  const [flightShareNotice, setFlightShareNotice] = useState<string | null>(null);
   const [deadlinesOpen, setDeadlinesOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
     urgent?: boolean;
@@ -108,13 +145,17 @@ export function CohortHubView() {
     [checklist]
   );
 
+  const hasSavedFlight = Boolean(
+    profile.arrivalFlight.trim() || profile.departureFlight.trim()
+  );
+
   const savedFlightSnippet = useMemo(() => {
     const parts: string[] = [];
     if (profile.arrivalFlight.trim()) {
-      parts.push(`Arr: ${profile.arrivalFlight.trim()} (${profile.arrivalTime})`);
+      parts.push(`Jan 17 Arr: ${profile.arrivalFlight.trim()} (${profile.arrivalTime})`);
     }
     if (profile.departureFlight.trim()) {
-      parts.push(`Dep: ${profile.departureFlight.trim()} (${profile.departureTime})`);
+      parts.push(`Jan 29 Dep: ${profile.departureFlight.trim()} (${profile.departureTime})`);
     }
     return parts.join(' · ');
   }, [
@@ -124,11 +165,134 @@ export function CohortHubView() {
     profile.departureTime,
   ]);
 
+  const signedInLabel =
+    cleanDefaultName(profile.displayName) || user?.email?.split('@')[0] || 'Student';
+
+  // Collect all Flights posts + current user's saved flight for KIX Ride-Share Matcher
+  const rideShareEntries = useMemo<RideShareEntry[]>(() => {
+    const entries: RideShareEntry[] = [];
+    const seenAuthorIds = new Set<string>();
+
+    for (const msg of cohortMessages) {
+      if (msg.id.startsWith('starter-')) continue;
+      if (msg.tag !== 'Flights' && !msg.flightInfo.trim()) continue;
+      const raw = msg.flightInfo.trim() || msg.body.slice(0, 72);
+      const seg = extractFlightSegments(raw);
+      const isYou = Boolean(
+        (user && msg.authorId === user.id) || msg.authorId === voterId
+      );
+      if (msg.authorId) seenAuthorIds.add(msg.authorId);
+
+      entries.push({
+        id: msg.id,
+        studentName: msg.authorName,
+        isYou,
+        arrivalSummary: seg.arrival,
+        departureSummary: seg.departure,
+        arrivalMinutes: seg.arrivalMin,
+        rawInfo: raw,
+      });
+    }
+
+    const userAlreadyPosted =
+      (user && seenAuthorIds.has(user.id)) || seenAuthorIds.has(voterId);
+
+    if (hasSavedFlight && !userAlreadyPosted) {
+      entries.unshift({
+        id: 'profile-saved-flight',
+        studentName: `${signedInLabel} (Saved on Home)`,
+        isYou: true,
+        arrivalSummary: profile.arrivalFlight.trim()
+          ? `Jan 17 · ${profile.arrivalFlight.trim()} · ${profile.arrivalTime} KIX`
+          : 'Arrival time not added yet',
+        departureSummary: profile.departureFlight.trim()
+          ? `Jan 29 · ${profile.departureFlight.trim()} · ${profile.departureTime} KIX`
+          : '',
+        arrivalMinutes: profile.arrivalFlight.trim()
+          ? parseMinutesFromText(profile.arrivalTime)
+          : null,
+        rawInfo: savedFlightSnippet,
+      });
+    }
+
+    return entries.sort((a, b) => {
+      if (a.arrivalMinutes === null && b.arrivalMinutes === null) return 0;
+      if (a.arrivalMinutes === null) return 1;
+      if (b.arrivalMinutes === null) return -1;
+      return a.arrivalMinutes - b.arrivalMinutes;
+    });
+  }, [
+    cohortMessages,
+    hasSavedFlight,
+    profile.arrivalFlight,
+    profile.arrivalTime,
+    profile.departureFlight,
+    profile.departureTime,
+    savedFlightSnippet,
+    signedInLabel,
+    user,
+    voterId,
+  ]);
+
+  // Identify students landing within 90 minutes of each other on Jan 17
+  const matchedEntryIds = useMemo(() => {
+    const matched = new Set<string>();
+    for (let i = 0; i < rideShareEntries.length; i++) {
+      for (let j = i + 1; j < rideShareEntries.length; j++) {
+        const a = rideShareEntries[i].arrivalMinutes;
+        const b = rideShareEntries[j].arrivalMinutes;
+        if (a !== null && b !== null && Math.abs(a - b) <= 90) {
+          matched.add(rideShareEntries[i].id);
+          matched.add(rideShareEntries[j].id);
+        }
+      }
+    }
+    return matched;
+  }, [rideShareEntries]);
+
   const canDeleteMessage = (msg: CohortMessageItem): boolean => {
     if (msg.id.startsWith('starter-')) return false;
     if (user && msg.authorId === user.id) return true;
     if (msg.isLocalOnly && msg.authorId === voterId) return true;
     return false;
+  };
+
+  const handleShareSavedFlight = async () => {
+    if (!hasSavedFlight) {
+      setFlightShareNotice(
+        'Add your arrival or return flight under Home → Flight Transfer first, or type it in the box below.'
+      );
+      return;
+    }
+
+    setSharingFlight(true);
+    setFlightShareNotice(null);
+    try {
+      const arrivalPart = profile.arrivalFlight.trim()
+        ? `Landing Jan 17 on ${profile.arrivalFlight.trim()} at ${profile.arrivalTime} KIX`
+        : '';
+      const depPart = profile.departureFlight.trim()
+        ? `Returning Jan 29 on ${profile.departureFlight.trim()} at ${profile.departureTime}`
+        : '';
+      const summaryBody = `${[arrivalPart, depPart]
+        .filter(Boolean)
+        .join('. ')}. Happy to meet at KIX for ICOCA & JR Rapid (Cars 1–4) to Noe!`;
+
+      const res = await postCohortMessage({
+        authorName: authorName.trim() || signedInLabel,
+        tag: 'Flights',
+        body: summaryBody,
+        flightInfo: savedFlightSnippet,
+      });
+
+      setFlightShareNotice(
+        res.error
+          ? 'Could not sync right now — saved on this device.'
+          : 'Your flight is now shared with classmates below.'
+      );
+    } finally {
+      setSharingFlight(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -184,8 +348,6 @@ export function CohortHubView() {
     (PROGRAM_INFO.cituCount / PROGRAM_INFO.cohortTotal) * 100
   );
 
-  const signedInLabel = cleanDefaultName(profile.displayName) || user?.email || 'Student';
-
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -206,8 +368,97 @@ export function CohortHubView() {
 
       {/* Asymmetrical 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Main Column: Live Group Board */}
+        {/* Left Main Column: Ride-Share Matcher + Composer + Group Board */}
         <div className="lg:col-span-8 space-y-6 min-w-0">
+          {/* KIX Flight Ride-Share Matcher Card */}
+          <section
+            aria-labelledby="ride-share-heading"
+            className="surface-card p-6 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2
+                    id="ride-share-heading"
+                    className="text-base font-semibold text-[var(--text-primary)]"
+                  >
+                    Classmates' Flights (Ride Share)
+                  </h2>
+                  {matchedEntryIds.size >= 2 && (
+                    <span className="chip-neutral">
+                      <Users className="w-3.5 h-3.5" strokeWidth={1.9} />
+                      <span>{matchedEntryIds.size} landing close together</span>
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  See who lands around the same time on Jan 17 so you can get ICOCA and take JR Rapid (Cars 1–4) to Noe together.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={sharingFlight}
+                onClick={() => void handleShareSavedFlight()}
+                className="btn-secondary shrink-0 disabled:opacity-50"
+              >
+                <PlaneLanding className="w-4 h-4" strokeWidth={1.9} />
+                Share My Saved Flight
+              </button>
+            </div>
+
+            {flightShareNotice && (
+              <p className="text-xs text-[var(--text-secondary)] surface-subtle px-3.5 py-2.5">
+                {flightShareNotice}
+              </p>
+            )}
+
+            {rideShareEntries.length === 0 ? (
+              <div className="surface-subtle p-4 text-xs text-[var(--text-secondary)] leading-relaxed">
+                No classmates have posted flight times yet. Tap{' '}
+                <strong className="text-[var(--text-primary)]">Share My Saved Flight</strong>{' '}
+                or post a message with the <strong className="text-[var(--text-primary)]">Flights</strong> tag below to start matching arrival windows.
+              </div>
+            ) : (
+              <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
+                {rideShareEntries.map((entry) => {
+                  const isMatched = matchedEntryIds.has(entry.id);
+                  return (
+                    <li
+                      key={entry.id}
+                      className="py-3.5 first:pt-3 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[var(--text-primary)]">
+                            {entry.studentName}
+                          </span>
+                          {isMatched && (
+                            <span className="chip-neutral">
+                              Same arrival window
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
+                          <span className="inline-flex items-center gap-1.5 font-mono-data tabular-nums">
+                            <PlaneLanding className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                            {entry.arrivalSummary}
+                          </span>
+                          {entry.departureSummary && (
+                            <span className="inline-flex items-center gap-1.5 font-mono-data text-[var(--text-muted)] tabular-nums">
+                              <PlaneTakeoff className="w-3.5 h-3.5 shrink-0" />
+                              {entry.departureSummary}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
           {/* Composer Card */}
           <form
             onSubmit={(e) => void handleSubmit(e)}

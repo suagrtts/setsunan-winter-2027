@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Cloud,
+  Download,
   Landmark,
   Plus,
   Trash2,
@@ -16,6 +17,7 @@ import {
   useTripStore,
   type ExpenseItem,
 } from '../lib/store';
+import { BillSplitterCard } from './budget/BillSplitterCard';
 import {
   CurrencyConverterCard,
   formatJpy,
@@ -75,11 +77,61 @@ function readOverrides(): Record<string, BaselineOverride> {
   }
 }
 
+function csvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function downloadExpensesCsv(expenses: ExpenseItem[]): void {
+  const header = [
+    'Date',
+    'Item',
+    'Category',
+    'Amount (JPY)',
+    'Exchange Rate (PHP/JPY)',
+    'Amount (PHP)',
+    'Paid With',
+    'Notes',
+  ];
+
+  const rows = expenses.map((exp) => [
+    exp.spentDate,
+    exp.title,
+    BUDGET_CATEGORY_LABELS[exp.category] ?? exp.category,
+    exp.amountJpy.toFixed(2),
+    exp.fxRate.toFixed(4),
+    (exp.amountJpy * exp.fxRate).toFixed(2),
+    exp.paymentMethod,
+    exp.notes,
+  ]);
+
+  const csvBody = [header, ...rows]
+    .map((row) => row.map(csvCell).join(','))
+    .join('\r\n');
+
+  const blob = new Blob([`\uFEFF${csvBody}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Osaka-2027-Expenses.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function BudgetView() {
   const {
     expenses,
     fxRate,
     setFxRate,
+    liveFxRate,
+    liveFxUpdatedAt,
+    liveFxLoading,
+    refreshLiveFx,
     includeUsj,
     setIncludeUsj,
     addExpense,
@@ -265,6 +317,10 @@ export function BudgetView() {
             fxRate={fxRate}
             onChangeFxRate={setFxRate}
             onPrefillExpense={handlePrefillExpense}
+            liveFxRate={liveFxRate}
+            liveFxUpdatedAt={liveFxUpdatedAt}
+            liveFxLoading={liveFxLoading}
+            onRefreshLiveFx={refreshLiveFx}
           />
         </div>
 
@@ -373,12 +429,15 @@ export function BudgetView() {
         </section>
       </div>
 
+      {/* Group Bill Splitter */}
+      <BillSplitterCard fxRate={fxRate} onAddShareExpense={addExpense} />
+
       {/* Expense List & Add Form */}
       <section
         aria-label="Your Expenses"
         className="surface-card p-6 sm:p-7 space-y-5 min-w-0"
       >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
               Your Expenses
@@ -387,10 +446,21 @@ export function BudgetView() {
               Add trip fees or Osaka purchases in Yen or Pesos.
             </p>
           </div>
-          <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
-            {expenses.length} {expenses.length === 1 ? 'item' : 'items'} ·{' '}
-            {formatJpy(actualTotals.totalJpy)}
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
+              {expenses.length} {expenses.length === 1 ? 'item' : 'items'} ·{' '}
+              {formatJpy(actualTotals.totalJpy)}
+            </span>
+            <button
+              type="button"
+              onClick={() => downloadExpensesCsv(expenses)}
+              disabled={expenses.length === 0}
+              className="btn-secondary !text-xs !px-3.5 disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.9} />
+              <span>Export CSV</span>
+            </button>
+          </div>
         </div>
 
         {/* Entry Form */}

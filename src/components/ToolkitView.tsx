@@ -54,6 +54,63 @@ const PHRASE_CATEGORY_LABELS: Record<PhraseCategory, string> = {
 
 const INITIAL_PHRASE_LIMIT = 6;
 
+const QUICK_COUNTER_CARDS: PhraseEntry[] = [
+  {
+    id: 'counter_no_bag',
+    category: 'Dining & Conbini',
+    english: 'No bag, thank you',
+    japanese: '袋はいりません',
+    kana: 'ふくろ は いりません',
+    romaji: 'Fukuro wa irimasen',
+    contextNote: 'Show or say at Lawson, 7-Eleven, or FamilyMart checkout.',
+  },
+  {
+    id: 'counter_heat_up',
+    category: 'Dining & Conbini',
+    english: 'Please heat this up',
+    japanese: '温めてください',
+    kana: 'あたためて ください',
+    romaji: 'Atatamete kudasai',
+    contextNote: 'For convenience store bento boxes, pasta, or hot sandwiches.',
+  },
+  {
+    id: 'counter_ic_card',
+    category: 'Dining & Conbini',
+    english: 'Pay with IC card',
+    japanese: 'ICカードで払います',
+    kana: 'あいしーかーど で はらいます',
+    romaji: 'IC kaado de haraimasu',
+    contextNote: 'Use when paying with ICOCA or Welcome Suica at the register.',
+  },
+  {
+    id: 'counter_tax_free',
+    category: 'Shopping & Tax-Free',
+    english: 'Tax-Free please',
+    japanese: '免税できますか',
+    kana: 'めんぜい できますか',
+    romaji: 'Menzei dekimasu ka',
+    contextNote: 'For purchases ¥5,500 or more — have your physical passport ready.',
+  },
+  {
+    id: 'counter_water',
+    category: 'Dining & Conbini',
+    english: 'Water please',
+    japanese: 'お水ください',
+    kana: 'おみず ください',
+    romaji: 'Omizu kudasai',
+    contextNote: 'Tap water is free and safe to drink at Japanese restaurants.',
+  },
+  {
+    id: 'counter_check',
+    category: 'Dining & Conbini',
+    english: 'Check please',
+    japanese: 'お会計お願いします',
+    kana: 'おかいけい おねがいします',
+    romaji: 'Okaikei onegaishimasu',
+    contextNote: 'Many casual restaurants have you pay at the front register.',
+  },
+];
+
 function EtiquetteIcon({ index }: { index: number }) {
   const props = {
     className: 'w-4 h-4 shrink-0 mt-0.5 text-[var(--text-muted)]',
@@ -149,6 +206,46 @@ export function ToolkitView() {
           Everyday Osaka phrases, practice cards for class, emergency contacts, and local rules.
         </p>
       </div>
+
+      {/* Quick Counter Cards (Convenience Stores & Dining) */}
+      <section
+        aria-label="Quick Counter Cards for Convenience Stores and Dining"
+        className="surface-card p-6 sm:p-7 space-y-4 min-w-0"
+      >
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+            Quick Counter Cards
+          </h2>
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+            Convenience stores & dining — tap any card to show staff in large text or play audio.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {QUICK_COUNTER_CARDS.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => setLargePhrase(card)}
+              className="min-h-[84px] p-4 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-active)] transition-colors text-left flex flex-col justify-between gap-2 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  {card.english}
+                </span>
+                <Maximize2
+                  className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5"
+                  strokeWidth={1.9}
+                  aria-hidden="true"
+                />
+              </div>
+              <span className="font-jp text-lg font-semibold text-[var(--text-primary)] leading-snug">
+                {card.japanese}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
 
       {/* Section 1: Useful Japanese Phrases & Practice Cards */}
       <section
@@ -791,7 +888,7 @@ export function ToolkitView() {
                 >
                   <Volume2 className="w-4 h-4" strokeWidth={1.9} />
                   <span>
-                    {speech.speakingId === largePhrase.id ? 'Stop Audio' : 'Speak Japanese'}
+                    {speech.speakingId === largePhrase.id ? 'Stop Audio' : 'Speak JP'}
                   </span>
                 </button>
                 <button

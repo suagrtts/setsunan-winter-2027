@@ -5,6 +5,8 @@ import type { AppTab, ToolkitSubTab } from './data/tripData';
 import { AuthGate } from './components/AuthGate';
 import { Layout } from './components/Layout';
 import { AuthModal } from './components/AuthModal';
+import { CommandPalette } from './components/CommandPalette';
+import { PrintCheatSheet } from './components/PrintCheatSheet';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { ItineraryView } from './components/ItineraryView';
 import { TransitView } from './components/TransitView';
@@ -108,6 +110,8 @@ export default function App() {
         </AnimatePresence>
       </Layout>
 
+      <CommandPalette onNavigateTab={handleNavigateTab} />
+      <PrintCheatSheet />
       <AuthModal />
     </>
   );

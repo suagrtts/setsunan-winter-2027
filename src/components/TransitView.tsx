@@ -23,6 +23,7 @@ import {
   type KanjiLocationKey,
 } from './transit/KanjiAddressModal';
 import { CommuteCalculator } from './transit/CommuteCalculator';
+import { KansaiRailMap } from './transit/KansaiRailMap';
 
 type RouteTab = 'arrival' | 'commute' | 'freetime';
 type AreaFilter = 'All' | FreeTimeRoute['area'];
@@ -161,6 +162,9 @@ export function TransitView() {
           Airport steps, daily dorm-to-school timing, places to visit, and Japanese addresses to show drivers.
         </p>
       </div>
+
+      {/* Interactive SVG Kansai Rail & Commute Map */}
+      <KansaiRailMap onOpenKanjiCard={(key) => setKanjiModalKey(key)} />
 
       {/* Show to Driver or Staff Cards */}
       <section
