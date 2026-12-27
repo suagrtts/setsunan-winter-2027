@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertCircle,
   CheckCircle2,
   Cloud,
   HardDrive,
@@ -16,6 +17,8 @@ type AuthMode = 'signin' | 'signup' | 'magic';
 export function AuthModal() {
   const {
     authModalOpen,
+    authNotice,
+    clearAuthNotice,
     closeAuthModal,
     user,
     profile,
@@ -55,6 +58,7 @@ export function AuthModal() {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    clearAuthNotice();
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setErrorMsg('Please enter your email address.');
@@ -275,6 +279,16 @@ export function AuthModal() {
               </form>
             ) : (
               <div>
+                {authNotice && (
+                  <div
+                    role="alert"
+                    className="mb-4 p-3.5 rounded-[12px] bg-[var(--accent-vermilion-soft)] border border-[var(--accent-vermilion-border)] text-xs text-[var(--accent-vermilion)] leading-relaxed flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{authNotice}</span>
+                  </div>
+                )}
+
                 {/* Mode Switcher — Concentric Radius (outer 12px, pad 4px -> inner 8px) */}
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] mb-5">
                   {(
@@ -291,6 +305,7 @@ export function AuthModal() {
                         setMode(tab.id);
                         setErrorMsg(null);
                         setSuccessMsg(null);
+                        clearAuthNotice();
                       }}
                       className={`min-h-[44px] rounded-[8px] text-xs font-semibold transition-colors cursor-pointer ${
                         mode === tab.id

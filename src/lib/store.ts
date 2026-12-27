@@ -292,6 +292,8 @@ interface TripStoreValue {
   syncStatus: SyncStatus;
   isCloudEnabled: boolean;
   authModalOpen: boolean;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
   openAuthModal: () => void;
   closeAuthModal: () => void;
   signInWithPassword: (email: string, password: string) => Promise<{ error: string | null }>;
@@ -368,6 +370,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<ProfileState>(() => ({
     ...DEFAULT_PROFILE,
@@ -654,6 +657,38 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Detect Supabase auth callback error params (e.g. otp_expired / Outlook Safe Links pre-scan)
+  useEffect(() => {
+    try {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const searchParams = new URLSearchParams(window.location.search.replace(/^\?/, ''));
+      const err = hashParams.get('error') ?? searchParams.get('error');
+      const errCode = hashParams.get('error_code') ?? searchParams.get('error_code');
+      const errDesc =
+        hashParams.get('error_description') ?? searchParams.get('error_description');
+
+      if (err || errCode || errDesc) {
+        window.history.replaceState(null, '', window.location.pathname || '/');
+        const decodedDesc = (errDesc ?? '').replace(/\+/g, ' ').trim();
+        const isExpiredOrOtp =
+          errCode === 'otp_expired' ||
+          err === 'access_denied' ||
+          /expired|invalid/i.test(decodedDesc);
+
+        setAuthNotice(
+          isExpiredOrOtp
+            ? 'That email link expired or was pre-opened by an email security scanner (such as Outlook Safe Links). Sign in with your Email & Password below, or request a fresh Magic Link.'
+            : decodedDesc
+              ? `${decodedDesc}. Try signing in with Email & Password or request a new Magic Link.`
+              : 'That sign-in link could not be verified. Sign in with Email & Password or request a new Magic Link.'
+        );
+        setAuthModalOpen(true);
+      }
+    } catch {
+      // Ignore malformed URL hash/query
+    }
+  }, []);
+
   // Init auth + Realtime channel
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -682,6 +717,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       const nextUser = session?.user ?? null;
       setUser(nextUser);
       if (nextUser) {
+        setAuthNotice(null);
         void syncUserCloudData(nextUser);
       } else {
         setSyncStatus('local');
@@ -729,6 +765,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         email,
         password,
         options: {
+          emailRedirectTo: window.location.origin,
           data: {
             display_name: displayName.trim() || email.split('@')[0],
             university: 'CIT-U',
@@ -1251,8 +1288,13 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       syncStatus,
       isCloudEnabled: isSupabaseConfigured,
       authModalOpen,
+      authNotice,
+      clearAuthNotice: () => setAuthNotice(null),
       openAuthModal: () => setAuthModalOpen(true),
-      closeAuthModal: () => setAuthModalOpen(false),
+      closeAuthModal: () => {
+        setAuthModalOpen(false);
+        setAuthNotice(null);
+      },
       signInWithPassword,
       signUpWithPassword,
       signInWithMagicLink,
@@ -1295,6 +1337,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       addExpense,
       addPackingItem,
       authModalOpen,
+      authNotice,
       castPollVote,
       checklist,
       cohortLoading,
