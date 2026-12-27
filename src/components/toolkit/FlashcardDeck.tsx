@@ -13,6 +13,15 @@ import {
 import type { PhraseEntry } from '../../data/tripData';
 import type { JapaneseSpeechState } from './useJapaneseSpeech';
 
+const PHRASE_CATEGORY_DISPLAY: Record<PhraseEntry['category'], string> = {
+  'Arrival & Transit': 'Airport & Trains',
+  'Keihan Bus & Campus': 'Bus & School',
+  'Dining & Conbini': 'Food & Convenience Stores',
+  'Shopping & Tax-Free': 'Shopping & Tax-Free',
+  'Osaka-ben Fun': 'Osaka Slang',
+  Emergency: 'Emergency',
+};
+
 interface FlashcardDeckProps {
   phrases: PhraseEntry[];
   speech: JapaneseSpeechState;
@@ -59,7 +68,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           No phrases match this filter
         </p>
         <p className="text-xs text-[var(--text-secondary)] mt-1">
-          Select another category to study flashcards.
+          Select another category to start practicing.
         </p>
       </div>
     );
@@ -106,7 +115,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
         <div
           className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
           role="group"
-          aria-label="Flashcard prompt language"
+          aria-label="Practice card language direction"
         >
           {(
             [
@@ -182,7 +191,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             </strong>
           </span>
           <span className="font-mono-data text-[var(--text-muted)]">
-            {masteredInDeck}/{orderedPhrases.length} mastered ({masteryPct}%)
+            {masteredInDeck}/{orderedPhrases.length} learned ({masteryPct}%)
           </span>
         </div>
         <div className="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
@@ -202,7 +211,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           {/* Top metadata row */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[var(--text-muted)] font-medium">
-              {current.category}
+              {PHRASE_CATEGORY_DISPLAY[current.category]}
             </span>
 
             <div className="flex items-center gap-2 text-[var(--text-muted)]">
@@ -213,11 +222,11 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
                     strokeWidth={2.3}
                     style={{ color: 'var(--accent-done)' }}
                   />
-                  <span>Mastered</span>
+                  <span>Learned</span>
                   <span>·</span>
                 </span>
               )}
-              <span>{flipped ? 'Answer' : 'Tap card to reveal'}</span>
+              <span>{flipped ? 'Answer' : 'Tap card to flip'}</span>
             </div>
           </div>
 
@@ -228,8 +237,8 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             aria-pressed={flipped}
             aria-label={
               flipped
-                ? `Flashcard back showing answer for ${current.english}. Activate to flip back.`
-                : `Flashcard front for ${current.english}. Activate to reveal answer.`
+                ? `Answer side for ${current.english}. Activate to flip back.`
+                : `Question side for ${current.english}. Activate to show answer.`
             }
             className="w-full flex-1 min-h-[168px] rounded-[10px] px-4 py-5 flex flex-col items-center justify-center text-center bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-default)] transition-colors cursor-pointer select-none"
           >
@@ -357,7 +366,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
               onClick={() => setFlipped((f) => !f)}
               className="btn-primary !text-xs !px-4"
             >
-              {flipped ? 'Show Prompt' : 'Reveal Answer'}
+              {flipped ? 'Show Question' : 'Show Answer'}
             </button>
           </div>
         </div>
@@ -369,7 +378,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           <button
             type="button"
             onClick={() => goTo(safeIndex - 1)}
-            aria-label="Previous flashcard"
+            aria-label="Previous practice card"
             className="btn-secondary !px-3.5"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
@@ -378,7 +387,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
           <button
             type="button"
             onClick={() => goTo(safeIndex + 1)}
-            aria-label="Next flashcard"
+            aria-label="Next practice card"
             className="btn-secondary !px-3.5"
           >
             <span>Next</span>
@@ -392,7 +401,7 @@ export function FlashcardDeck({ phrases, speech }: FlashcardDeckProps) {
             onClick={() => markResult(false)}
             className="btn-secondary !text-xs !px-3.5"
           >
-            Still Practicing
+            Practice Again
           </button>
           <button
             type="button"

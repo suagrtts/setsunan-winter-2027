@@ -110,7 +110,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     return { done, total, pct: total ? Math.round((done / total) * 100) : 0, nextUrgent };
   }, [checklist]);
 
-  // Progressive disclosure: show top 4 upcoming (incomplete first) unless expanded
   const visibleChecklist = useMemo(() => {
     if (showAllChecklist) return checklist;
     const ordered = [
@@ -181,24 +180,22 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
   return (
     <div className="space-y-8">
-      {/* Row 1: Calm Spacious Hero + Single Priority Action */}
+      {/* Row 1: Calm Spacious Hero + Up Next */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Flagship Countdown Card */}
         <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-7">
           <div className="space-y-2.5">
             <p className="text-xs font-medium text-[var(--text-muted)]">
-              {PROGRAM_INFO.datesLabel} · Osaka · {PROGRAM_INFO.cituCount} CIT-U delegates
+              {PROGRAM_INFO.datesLabel} · Osaka · {PROGRAM_INFO.cituCount} CIT-U students
             </p>
             <h1 className="text-2xl sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)]">
               Setsunan University Winter Program 2027
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-[54ch] leading-relaxed">
-              Pre-departure deadlines, 13-day campus schedule, Keihan rail commutes from Noe
-              Dormitory, and winter essentials.
+              Your deadlines, 13-day schedule, Osaka train directions from the dorm, and winter
+              packing checklist.
             </p>
           </div>
 
-          {/* Open Architectural Countdown Strip (subtle vertical hairlines, zero noisy nested boxes) */}
           <div className="border-y border-[var(--border-subtle)] py-5">
             {countdown.phase === 'upcoming' ? (
               <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)]">
@@ -219,10 +216,10 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             ) : (
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-[var(--text-muted)]">Program status (Osaka JST)</div>
+                  <div className="text-xs text-[var(--text-muted)]">Trip status (Osaka JST)</div>
                   <div className="text-xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">
                     {countdown.phase === 'active'
-                      ? `Live in Osaka — Day ${countdown.activeDay} of 13`
+                      ? `In Osaka — Day ${countdown.activeDay} of 13`
                       : 'Winter Program 2027 Completed'}
                   </div>
                 </div>
@@ -231,7 +228,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             )}
           </div>
 
-          {/* Primary CTA + Quiet Secondary Link */}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" onClick={() => setFlywireOpen(true)} className="btn-primary">
               <CreditCard className="w-4 h-4" />
@@ -242,17 +238,17 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               onClick={() => onNavigateTab('itinerary')}
               className="btn-ghost"
             >
-              View timetable
+              View schedule
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Next Priority Action Card */}
+        {/* Up Next Card */}
         <div className="lg:col-span-5 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Next action</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Up Next</h2>
               {checklistStats.nextUrgent && (
                 <span
                   className={`text-xs font-medium ${
@@ -282,7 +278,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                       onClick={() => setFlywireOpen(true)}
                       className="btn-secondary"
                     >
-                      Open payment guide
+                      Open payment steps
                     </button>
                   ) : checklistStats.nextUrgent.actionUrl ? (
                     <a
@@ -302,7 +298,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                     className="btn-ghost"
                   >
                     <Check className="w-4 h-4" />
-                    Mark complete
+                    Mark done
                   </button>
                 </div>
               </div>
@@ -310,37 +306,37 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               <div className="space-y-1.5 pt-2">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
                   <Check className="w-4 h-4 text-[var(--accent-done)]" />
-                  All 8 pre-departure deadlines cleared
+                  All 8 tasks completed
                 </div>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  You are cleared for departure to Kansai International Airport on Jan 17, 2027.
+                  You are all set to fly to Kansai International Airport on Jan 17, 2027.
                 </p>
               </div>
             )}
           </div>
 
           <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-            <span className="truncate">Dormitory · Noe Station Exit 1 · 1–9°C Jan</span>
+            <span className="truncate">Dorm · Noe Station Exit 1 · 1–9°C in Jan</span>
             <button
               type="button"
               onClick={() => onNavigateTab('transit')}
               className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline shrink-0 cursor-pointer"
             >
-              Transit →
+              Trains & Maps →
             </button>
           </div>
         </div>
       </section>
 
-      {/* Row 2: Calm Pre-Departure Checklist (Top 4 by Default + Show All 8) */}
+      {/* Row 2: Before You Fly Checklist (Top 4 by Default + Show All 8) */}
       <section className="surface-card p-6 sm:p-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Pre-departure checklist
+              Before You Fly
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Updated deadlines include Jan 9 Flywire fee and Jan 12 flight itinerary.
+              Updated due dates include Jan 9 for the Flywire fee and Jan 12 for flight details.
             </p>
           </div>
           <span className="font-mono-data text-xs text-[var(--text-muted)]">
@@ -348,7 +344,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
           </span>
         </div>
 
-        {/* Ultra-thin 2px Monochrome Progress Line */}
         <div className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden mb-5">
           <motion.div
             className="h-full bg-[var(--text-primary)]"
@@ -366,7 +361,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   type="button"
                   role="checkbox"
                   aria-checked={item.isDone}
-                  aria-label={`Mark "${item.title}" as ${item.isDone ? 'incomplete' : 'complete'}`}
+                  aria-label={`Mark "${item.title}" as ${item.isDone ? 'not done' : 'done'}`}
                   onClick={() => toggleChecklistItem(item.itemKey)}
                   className="min-w-[44px] min-h-[44px] -ml-2.5 -my-1.5 inline-flex items-center justify-center rounded-[8px] shrink-0 cursor-pointer group"
                 >
@@ -451,13 +446,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               />
             </button>
             <span className="text-xs text-[var(--text-muted)]">
-              {checklistStats.total - checklistStats.done} remaining
+              {checklistStats.total - checklistStats.done} left
             </span>
           </div>
         )}
       </section>
 
-      {/* Row 3: Collapsible Flight Transfer Calculator (Collapsed Summary by Default) */}
+      {/* Row 3: Collapsible Flight Times & Airport Transfer */}
       <section className="surface-card overflow-hidden">
         <button
           type="button"
@@ -467,16 +462,16 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         >
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[var(--text-primary)]">
-              Flight transfer calculator
+              Flight times & airport transfer
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
               {flightEta.hasSavedFlights
                 ? `${profile.arrivalFlight || 'Jan 17'} → Dorm ~${flightEta.dormArrival} JST · Leave Jan 29 by ${flightEta.leaveDormBy} JST`
-                : 'Add flight times to calculate KIX transfer ETA & Jan 29 dorm cutoff'}
+                : 'Add your flight times to see when you reach the dorm and when to leave for the airport'}
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] shrink-0">
-            <span>{flightOpen ? 'Hide' : 'Configure'}</span>
+            <span>{flightOpen ? 'Hide' : 'Add times'}</span>
             <ChevronDown
               className={`w-4 h-4 transition-transform ${flightOpen ? 'rotate-180' : ''}`}
             />
@@ -494,12 +489,11 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             >
               <div className="px-6 sm:px-8 pb-7 pt-4 border-t border-[var(--border-subtle)] space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  {/* Arrival Block */}
                   <div className="surface-subtle p-4 space-y-3.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                         <PlaneLanding className="w-4 h-4 text-[var(--text-muted)]" />
-                        Sun, Jan 17 · Arrival at KIX
+                        Sun, Jan 17 · Landing in Osaka
                       </span>
                       <span className="font-mono-data text-[var(--text-muted)]">CEB → KIX</span>
                     </div>
@@ -527,7 +521,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                           htmlFor="arrival-time"
                           className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
                         >
-                          Landing (JST)
+                          Landing time (JST)
                         </label>
                         <input
                           id="arrival-time"
@@ -541,7 +535,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
                     <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
                       <span className="text-[var(--text-muted)]">
-                        JR Rapid{' '}
+                        Airport train{' '}
                         <span className="font-mono-data text-[var(--text-secondary)]">
                           ~{flightEta.icPickup}
                         </span>
@@ -558,19 +552,19 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                       <p className="flex items-start gap-2 text-xs text-[var(--accent-urgent)] pt-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                         <span>
-                          Landing after 21:00 JST — alert Naoki Ito on LINE and Dorm Reception (
-                          <span className="font-mono-data">{KEY_LOCATIONS.dorm.phone}</span>).
+                          Landing after 21:00 JST — let Naoki Ito on LINE and Dorm Reception (
+                          <span className="font-mono-data">{KEY_LOCATIONS.dorm.phone}</span>) know
+                          ahead of time.
                         </span>
                       </p>
                     )}
                   </div>
 
-                  {/* Departure Block */}
                   <div className="surface-subtle p-4 space-y-3.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
                         <PlaneTakeoff className="w-4 h-4 text-[var(--text-muted)]" />
-                        Fri, Jan 29 · Departure from KIX
+                        Fri, Jan 29 · Flying Home
                       </span>
                       <span className="font-mono-data text-[var(--text-muted)]">KIX → CEB</span>
                     </div>
@@ -598,7 +592,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                           htmlFor="departure-time"
                           className="block text-[11px] font-medium text-[var(--text-muted)] mb-1"
                         >
-                          Takeoff (JST)
+                          Flight time (JST)
                         </label>
                         <input
                           id="departure-time"
@@ -618,7 +612,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                         </strong>
                       </span>
                       <span className="text-[var(--text-muted)]">
-                        KIX check-in{' '}
+                        Airport check-in{' '}
                         <span className="font-mono-data text-[var(--text-secondary)]">
                           {flightEta.kixArrivalTarget}
                         </span>
@@ -628,13 +622,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                  <span>Submit itinerary to Ms. Jessa by Jan 12, 2027</span>
+                  <span>Send your flight details to Ms. Jessa by Jan 12, 2027</span>
                   <button
                     type="button"
                     onClick={() => onNavigateTab('toolkit', 'cohort')}
                     className="min-h-[44px] inline-flex items-center px-2 -my-2 -mr-2 font-medium text-[var(--text-primary)] hover:underline cursor-pointer"
                   >
-                    Share with cohort →
+                    Share on Group Board →
                   </button>
                 </div>
               </div>
@@ -643,12 +637,12 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         </AnimatePresence>
       </section>
 
-      {/* Row 4: Quiet 4-Column Navigation Grid */}
-      <section aria-label="Workspace shortcuts" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Row 4: Quiet 4-Column Quick Links */}
+      <section aria-label="Trip sections" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => onNavigateTab('itinerary')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between mb-3">
             <CalendarDays className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
@@ -656,31 +650,31 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               {pollVotes.length} {pollVotes.length === 1 ? 'vote' : 'votes'}
             </span>
           </div>
-          <div className="text-sm font-semibold text-[var(--text-primary)]">Itinerary & Poll</div>
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Schedule & Poll</div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            13 days · Uji · Awaji · Sun Jan 24
+            13 days · Uji · Awaji · Jan 24
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('transit')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between mb-3">
             <TrainFront className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
-            <span className="font-mono-data text-xs text-[var(--text-muted)]">KH05 → KH17</span>
+            <span className="text-xs text-[var(--text-muted)]">Noe Station</span>
           </div>
-          <div className="text-sm font-semibold text-[var(--text-primary)]">Transit & Kanji</div>
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Trains & Maps</div>
           <p className="text-xs text-[var(--text-muted)] mt-1">
-            KIX Rapid · Noe Local · Bus Stop #3
+            Airport · School bus · City routes
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('budget')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between mb-3">
             <Wallet className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
@@ -688,18 +682,18 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               ¥1 = ₱{fxRate.toFixed(2)}
             </span>
           </div>
-          <div className="text-sm font-semibold text-[var(--text-primary)]">Budget & FX</div>
+          <div className="text-sm font-semibold text-[var(--text-primary)]">Budget & Yen</div>
           <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
             {expenseStats.count > 0
               ? `¥${expenseStats.totalJpy.toLocaleString()} (~₱${expenseStats.totalPhp.toLocaleString()})`
-              : 'JPY⇄PHP converter & baseline'}
+              : 'Yen converter & trip expenses'}
           </p>
         </button>
 
         <button
           type="button"
           onClick={() => onNavigateTab('packing')}
-          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer group"
+          className="surface-card p-5 text-left hover:border-[var(--border-strong)] transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between mb-3">
             <Luggage className="w-[18px] h-[18px] text-[var(--text-secondary)]" strokeWidth={1.75} />
@@ -749,7 +743,11 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                     Flywire payment guide
                   </h2>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    Due <span className="text-[var(--accent-urgent)] font-medium">{PROGRAM_INFO.flywire.deadlineLabel}</span> · Send confirmation screenshot to Ms. Jessa
+                    Due{' '}
+                    <span className="text-[var(--accent-urgent)] font-medium">
+                      {PROGRAM_INFO.flywire.deadlineLabel}
+                    </span>{' '}
+                    · Send receipt screenshot to Ms. Jessa
                   </p>
                 </div>
                 <button
@@ -763,7 +761,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               </div>
 
               <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
-                {/* 1-Tap Copy Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="surface-subtle p-3.5 flex items-center justify-between gap-2">
                     <div>
@@ -820,7 +817,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </div>
                 </div>
 
-                {/* 7-Step Checklist */}
                 <div className="space-y-2.5">
                   <div className="text-xs font-medium text-[var(--text-muted)]">
                     Step-by-step instructions
@@ -860,7 +856,6 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </ol>
                 </div>
 
-                {/* Quiet Timing Note (No tinted amber box) */}
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                   <strong className="font-semibold text-[var(--text-primary)]">
                     Visa timing note:

@@ -18,6 +18,15 @@ export const BUDGET_CATEGORIES: BudgetCategory[] = [
   'Sightseeing & Shopping',
 ];
 
+export const BUDGET_CATEGORY_LABELS: Record<BudgetCategory, string> = {
+  'Program & Docs': 'Program & Visa',
+  'Flights & Insurance': 'Flights & Insurance',
+  Transit: 'Trains & Buses',
+  'Food & Meals': 'Food & Drinks',
+  Connectivity: 'SIM / Data',
+  'Sightseeing & Shopping': 'Tours & Shopping',
+};
+
 export interface BaselineOverride {
   amountJpy?: number | null;
   amountPhp?: number | null;
@@ -111,17 +120,17 @@ export function BudgetBreakdownSection({
 
   return (
     <section
-      aria-label="Projected Trip Budget Baseline"
+      aria-label="Expected Trip Costs"
       className="surface-card p-6 space-y-5 min-w-0"
     >
       {/* Calm Header with Progressive Disclosure Toggle + USJ Switch */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
-            Projected Trip Baseline
+            Expected Trip Costs
           </h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5 tabular-nums">
-            {activeItems.length} active items · Total{' '}
+            {activeItems.length} items included · Estimated{' '}
             <span className="font-mono-data text-[var(--text-secondary)]">
               {formatPhp(totalPlannedPhp)}
             </span>{' '}
@@ -151,7 +160,7 @@ export function BudgetBreakdownSection({
             }
           >
             <Ticket className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.9} />
-            <span>USJ Sun Jan 24</span>
+            <span>USJ (Sun, Jan 24)</span>
             <span className="font-mono-data text-[var(--text-muted)]">+¥9,800</span>
             <span
               className="w-8 h-5 rounded-full p-0.5 transition-colors flex items-center"
@@ -178,7 +187,7 @@ export function BudgetBreakdownSection({
             aria-expanded={expanded}
             className="btn-secondary !text-xs !px-3.5"
           >
-            <span>{expanded ? 'Hide line items' : 'Edit planned items'}</span>
+            <span>{expanded ? 'Hide estimates' : 'Edit estimates'}</span>
             <ChevronDown
               className={`w-4 h-4 text-[var(--text-muted)] transition-transform duration-150 ${
                 expanded ? 'rotate-180' : ''
@@ -201,7 +210,7 @@ export function BudgetBreakdownSection({
             <div key={cat.category} className="space-y-1.5 min-w-0">
               <div className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="font-medium text-[var(--text-primary)] truncate">
-                  {cat.category}
+                  {BUDGET_CATEGORY_LABELS[cat.category]}
                 </span>
                 <span className="font-mono-data text-[var(--text-muted)] tabular-nums shrink-0">
                   {pct.toFixed(0)}%
@@ -230,7 +239,7 @@ export function BudgetBreakdownSection({
                     color: isOver ? 'var(--accent-urgent)' : 'var(--text-muted)',
                   }}
                 >
-                  {cat.actualPhp > 0 ? `Spent ${formatPhp(cat.actualPhp)}` : '₱0 logged'}
+                  {cat.actualPhp > 0 ? `Spent ${formatPhp(cat.actualPhp)}` : '₱0 spent'}
                 </span>
               </div>
             </div>
@@ -243,7 +252,7 @@ export function BudgetBreakdownSection({
         <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
-              Tap any planned figure to adjust your personal budget
+              Tap any estimated amount to adjust it for your budget
             </h3>
             {hasOverrides && (
               <button
@@ -252,7 +261,7 @@ export function BudgetBreakdownSection({
                 className="btn-ghost !text-xs !px-2.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" strokeWidth={2} />
-                <span>Reset defaults</span>
+                <span>Reset estimates</span>
               </button>
             )}
           </div>
@@ -277,9 +286,9 @@ export function BudgetBreakdownSection({
                         {item.title}
                       </span>
                       <span className="text-xs text-[var(--text-muted)]">
-                        · {item.category}
+                        · {BUDGET_CATEGORY_LABELS[item.category]}
                         {isEdited ? ' · Edited' : ''}
-                        {disabledOptional ? ' · Excluded' : ''}
+                        {disabledOptional ? ' · Not included' : ''}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5">

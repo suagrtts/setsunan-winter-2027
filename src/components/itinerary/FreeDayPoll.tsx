@@ -11,6 +11,11 @@ interface FreeDayPollProps {
   compactHeader?: boolean;
 }
 
+function cleanDefaultName(name: string): string {
+  if (!name || name === 'CIT-U Delegate') return '';
+  return name;
+}
+
 export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
   const prefersReducedMotion = useReducedMotion();
   const {
@@ -18,13 +23,12 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
     myVoteOption,
     castPollVote,
     pollLoading,
-    isCloudEnabled,
     profile,
     fxRate,
   } = useTripStore();
 
   const [voterNameInput, setVoterNameInput] = useState(
-    profile.displayName === 'CIT-U Delegate' ? '' : profile.displayName
+    cleanDefaultName(profile.displayName)
   );
   const [pendingOption, setPendingOption] = useState<PollOptionKey | null>(null);
 
@@ -62,7 +66,8 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
   const handleVote = async (optionKey: PollOptionKey) => {
     setPendingOption(optionKey);
     try {
-      await castPollVote(optionKey, voterNameInput.trim() || profile.displayName);
+      const fallbackName = cleanDefaultName(profile.displayName) || 'Student';
+      await castPollVote(optionKey, voterNameInput.trim() || fallbackName);
     } finally {
       setPendingOption(null);
     }
@@ -76,7 +81,7 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1 max-w-2xl">
           <p className="text-xs text-[var(--text-muted)]">
-            {isCloudEnabled ? 'Live cohort sync' : 'Local preview'} ·{' '}
+            Free Sunday ·{' '}
             <span className="font-mono-data tabular-nums">
               {totalVotes} {totalVotes === 1 ? 'vote' : 'votes'}
             </span>
@@ -87,16 +92,16 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
               compactHeader ? 'text-lg' : 'text-xl'
             } font-semibold text-[var(--text-primary)]`}
           >
-            Sunday, Jan 24 Free Day Poll
+            Jan 24 Group Poll
           </h3>
           <p className="text-sm text-[var(--text-secondary)]">
-            Select a full-day excursion to vote or switch. Tap your active choice again to remove it.
+            Vote on where we should go on our free Sunday. Tap a place to vote or change your pick.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 sm:w-[240px] shrink-0">
+        <div className="flex items-center gap-2 sm:w-[220px] shrink-0">
           <label htmlFor="poll-voter-name" className="sr-only">
-            Your name on poll
+            Your name on the poll
           </label>
           <input
             id="poll-voter-name"
@@ -104,13 +109,12 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
             maxLength={40}
             value={voterNameInput}
             onChange={(e) => setVoterNameInput(e.target.value)}
-            placeholder={`Your name (${profile.displayName || 'CIT-U'})`}
+            placeholder={`Your name (${cleanDefaultName(profile.displayName) || 'Student'})`}
             className="input-field"
           />
         </div>
       </div>
 
-      {/* Skeleton State during Initial Cloud Fetch */}
       {pollLoading && totalVotes === 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4" aria-busy="true">
           {[0, 1, 2].map((i) => (
@@ -179,7 +183,7 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
                     </p>
                   </div>
 
-                  {/* Calm Monochrome Vote Bar */}
+                  {/* Monochrome Vote Bar */}
                   <div className="space-y-1.5">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="font-mono-data text-base font-semibold text-[var(--text-primary)] tabular-nums">
@@ -232,7 +236,6 @@ export function FreeDayPoll({ compactHeader = false }: FreeDayPollProps) {
                   </div>
                 </div>
 
-                {/* Footer Tip & Voters */}
                 <div className="w-full space-y-2 pt-3 border-t border-[var(--border-subtle)]">
                   <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
                     {option.bookingTip}

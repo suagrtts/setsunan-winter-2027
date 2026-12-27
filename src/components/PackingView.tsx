@@ -28,6 +28,14 @@ const PACKING_CATEGORIES: PackingCategory[] = [
   'Extras',
 ];
 
+const PACKING_CATEGORY_LABELS: Record<PackingCategory, string> = {
+  Documents: 'Documents',
+  'Winter Layering': 'Winter Clothes',
+  'Tech & Power': 'Tech & Chargers',
+  'Toiletries & Meds': 'Toiletries & Meds',
+  Extras: 'Other Items',
+};
+
 const QUICK_WEIGHTS_G = [100, 250, 500, 1000];
 
 function formatItemWeight(grams: number): string {
@@ -38,7 +46,7 @@ function formatItemWeight(grams: number): string {
 
 function bagLabel(bag: PackingItem['bag']): string {
   if (bag === 'carry-on') return 'Carry-On';
-  if (bag === 'worn') return 'Worn';
+  if (bag === 'worn') return 'Wearing';
   return 'Check-In';
 }
 
@@ -61,9 +69,7 @@ export function PackingView() {
     addPackingItem,
     deletePackingItem,
     resetPackingItems,
-    user,
     syncStatus,
-    openAuthModal,
   } = useTripStore();
 
   const prefersReduced = useReducedMotion();
@@ -139,30 +145,18 @@ export function PackingView() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
-            Winter Packing Checklist
+            Winter Packing List
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             {PROGRAM_INFO.climateNote}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!user) openAuthModal();
-            }}
-            className="btn-ghost !text-xs"
-          >
-            <Cloud className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
-            <span>
-              {user
-                ? syncStatus === 'syncing'
-                  ? 'Syncing…'
-                  : 'Cloud synced'
-                : 'Saved locally · Sign in to sync'}
-            </span>
-          </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+            <Cloud className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+            <span>{syncStatus === 'syncing' ? 'Syncing…' : 'Synced'}</span>
+          </span>
 
           <button
             type="button"
@@ -174,7 +168,7 @@ export function PackingView() {
             }
           >
             <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.9} />
-            <span>{confirmReset ? 'Confirm Reset?' : 'Reset Defaults'}</span>
+            <span>{confirmReset ? 'Confirm Reset?' : 'Reset List'}</span>
           </button>
         </div>
       </div>
@@ -202,10 +196,10 @@ export function PackingView() {
             />
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Japan Packing Reminders
+                Important Packing Reminders
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Power banks carry-on only · Type-A 100V plugs · Cold meds check · Awaji Island wind
+                Power banks in carry-on · Type-A 100V plugs · Cold medicine check · Awaji Island wind
               </p>
             </div>
           </div>
@@ -304,7 +298,7 @@ export function PackingView() {
                 >
                   {PACKING_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
-                      {cat}
+                      {PACKING_CATEGORY_LABELS[cat]}
                     </option>
                   ))}
                 </select>
@@ -325,7 +319,7 @@ export function PackingView() {
                 >
                   <option value="check-in">Check-In</option>
                   <option value="carry-on">Carry-On</option>
-                  <option value="worn">Worn</option>
+                  <option value="worn">Wearing</option>
                 </select>
               </div>
 
@@ -385,7 +379,7 @@ export function PackingView() {
                   onChange={(e) => setNewEssential(e.target.checked)}
                   className="w-4 h-4 accent-[var(--ink-solid-bg)] rounded"
                 />
-                <span>Mark as essential</span>
+                <span>Mark as must-have</span>
               </label>
             </div>
 
@@ -435,7 +429,7 @@ export function PackingView() {
                         }
                   }
                 >
-                  <span>{cat}</span>
+                  <span>{cat === 'All' ? 'All' : PACKING_CATEGORY_LABELS[cat]}</span>
                   <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
                     {done}/{subset.length}
                   </span>
@@ -483,7 +477,7 @@ export function PackingView() {
                       }
                 }
               >
-                Unpacked only
+                Not packed yet
               </button>
 
               <button
@@ -506,7 +500,7 @@ export function PackingView() {
                 }
               >
                 <Star className="w-3.5 h-3.5" strokeWidth={1.9} />
-                <span>Essentials</span>
+                <span>Must-haves</span>
               </button>
             </div>
           </div>
@@ -572,7 +566,7 @@ export function PackingView() {
                       </span>
 
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        {item.category} · {bagLabel(item.bag)} ·{' '}
+                        {PACKING_CATEGORY_LABELS[item.category]} · {bagLabel(item.bag)} ·{' '}
                         <span className="font-mono-data tabular-nums">
                           {formatItemWeight(item.weightG)}
                         </span>

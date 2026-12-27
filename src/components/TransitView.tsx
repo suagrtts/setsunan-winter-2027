@@ -29,11 +29,11 @@ type AreaFilter = 'All' | FreeTimeRoute['area'];
 
 const AREA_FILTERS: AreaFilter[] = ['All', 'Osaka', 'Kyoto', 'Nara', 'Kobe'];
 
-const QUICK_KANJI_CARDS: { key: KanjiLocationKey; shortEn: string; jp: string }[] = [
+const QUICK_ADDRESS_CARDS: { key: KanjiLocationKey; shortEn: string; jp: string }[] = [
   { key: 'dorm', shortEn: 'Dormitory', jp: '国際学生宿舎' },
-  { key: 'campus', shortEn: 'Setsunan Campus', jp: '摂南大学' },
-  { key: 'neyagawashi', shortEn: 'Neyagawashi Stop #3', jp: '寝屋川市駅 西口' },
-  { key: 'kix', shortEn: 'Kansai Airport', jp: '関西国際空港' },
+  { key: 'campus', shortEn: 'Setsunan University', jp: '摂南大学' },
+  { key: 'neyagawashi', shortEn: 'Neyagawashi Bus Stop #3', jp: '寝屋川市駅 西口' },
+  { key: 'kix', shortEn: 'Kansai Airport (KIX)', jp: '関西国際空港' },
 ];
 
 const ARRIVAL_SCHEMATIC_STOPS = [
@@ -44,16 +44,24 @@ const ARRIVAL_SCHEMATIC_STOPS = [
   { station: 'Dormitory', sub: 'International House', terminal: true },
 ];
 
+function cleanStepText(text: string): string {
+  return text
+    .replace(/\s*\(KH05\)/g, '')
+    .replace(/\s*\(KH17\)/g, '')
+    .replace(/KH04\s*→\s*KH05/g, 'Local Train')
+    .replace(/KH05\s*→\s*KH17/g, 'Keihan Train');
+}
+
 function RailwayStepTimeline({ steps }: { steps: TransitStep[] }) {
   return (
     <ol className="space-y-0">
       {steps.map((step, idx) => {
         const isFirst = idx === 0;
         const isLast = idx === steps.length - 1;
+        const cleanCode = step.lineCode ? cleanStepText(step.lineCode) : null;
 
         return (
           <li key={step.stepNumber} className="relative flex gap-4 pb-6 last:pb-0">
-            {/* Calm Monochrome Track Spine & Station Node */}
             <div className="flex flex-col items-center shrink-0 w-8">
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center font-mono-data text-xs font-semibold shrink-0 z-10 ${
@@ -69,17 +77,14 @@ function RailwayStepTimeline({ steps }: { steps: TransitStep[] }) {
               )}
             </div>
 
-            {/* Step Content */}
             <div className="flex-1 min-w-0 pb-1 space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="text-sm sm:text-base font-semibold text-[var(--text-primary)]">
-                    {step.lineName}
+                    {cleanStepText(step.lineName)}
                   </span>
-                  {step.lineCode && (
-                    <span className="chip-neutral font-mono-data">
-                      {step.lineCode}
-                    </span>
+                  {cleanCode && (
+                    <span className="chip-neutral">{cleanCode}</span>
                   )}
                 </div>
 
@@ -90,18 +95,17 @@ function RailwayStepTimeline({ steps }: { steps: TransitStep[] }) {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--text-secondary)]">
-                <span>{step.from}</span>
+                <span>{cleanStepText(step.from)}</span>
                 <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                 <span className="font-medium text-[var(--text-primary)]">
-                  {step.to}
+                  {cleanStepText(step.to)}
                 </span>
               </div>
 
               <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                {step.instruction}
+                {cleanStepText(step.instruction)}
               </p>
 
-              {/* Quiet inline operational alert — zero colored box */}
               {step.alert && (
                 <div className="flex items-start gap-2 pt-1.5 text-xs text-[var(--text-primary)]">
                   <AlertTriangle
@@ -112,7 +116,7 @@ function RailwayStepTimeline({ steps }: { steps: TransitStep[] }) {
                     <strong className="font-semibold text-[var(--accent-urgent)]">
                       Important:
                     </strong>{' '}
-                    {step.alert}
+                    {cleanStepText(step.alert)}
                   </span>
                 </div>
               )}
@@ -151,32 +155,32 @@ export function TransitView() {
       {/* Page Header */}
       <div className="space-y-1">
         <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-          Kansai Transit Navigator
+          Trains & Directions
         </h1>
         <p className="text-sm text-[var(--text-secondary)]">
-          Station exits, boarding car rules, daily Setsunan commute timing, and Japanese address cards.
+          Airport steps, daily dorm-to-school timing, places to visit, and Japanese addresses to show drivers.
         </p>
       </div>
 
-      {/* Show-to-Staff / Taxi Kanji Cards — Calm Neutral Strip */}
+      {/* Show to Driver or Staff Cards */}
       <section
-        aria-labelledby="kanji-quick-heading"
+        aria-labelledby="driver-cards-heading"
         className="space-y-3"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2
-            id="kanji-quick-heading"
+            id="driver-cards-heading"
             className="text-sm font-semibold text-[var(--text-primary)]"
           >
-            Show-to-Staff / Taxi Kanji Cards
+            Show to Driver or Staff
           </h2>
           <span className="text-xs text-[var(--text-muted)]">
-            Tap any destination for full-screen Kanji & copy
+            Tap a place to show the Japanese address in large text
           </span>
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {QUICK_KANJI_CARDS.map((card) => (
+          {QUICK_ADDRESS_CARDS.map((card) => (
             <button
               key={card.key}
               type="button"
@@ -198,28 +202,16 @@ export function TransitView() {
         </div>
       </section>
 
-      {/* Interactive Route Tabs */}
+      {/* Route Tabs */}
       <div
         role="tablist"
-        aria-label="Transit route guides"
+        aria-label="Train and direction guides"
         className="inline-flex flex-wrap items-center p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-default)] gap-1 w-full sm:w-auto"
       >
         {[
-          {
-            id: 'arrival' as const,
-            label: 'Airport Arrival (KIX → Dorm)',
-            short: 'KIX → Dorm',
-          },
-          {
-            id: 'commute' as const,
-            label: 'Daily Campus Commute',
-            short: 'Campus Commute',
-          },
-          {
-            id: 'freetime' as const,
-            label: 'Kansai Free-Time Routes',
-            short: 'Free-Time',
-          },
+          { id: 'arrival' as const, label: 'Airport to Dorm' },
+          { id: 'commute' as const, label: 'Dorm to School' },
+          { id: 'freetime' as const, label: 'Places to Visit' },
         ].map((tab) => {
           const active = activeTab === tab.id;
           return (
@@ -235,14 +227,13 @@ export function TransitView() {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
               }`}
             >
-              <span className="hidden sm:inline">{tab.label}</span>
-              <span className="sm:hidden">{tab.short}</span>
+              {tab.label}
             </button>
           );
         })}
       </div>
 
-      {/* Active Route Tab Panel */}
+      {/* Active Tab Panel */}
       <AnimatePresence mode="wait" initial={false}>
         {activeTab === 'arrival' && (
           <motion.div
@@ -253,15 +244,14 @@ export function TransitView() {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="space-y-6"
           >
-            {/* Calm Architectural Route Summary + Clean Station Sequence + Hairline Transfer Notes */}
             <section className="surface-card p-6 space-y-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-lg sm:text-xl font-semibold text-[var(--text-primary)]">
-                    Kansai Airport (KIX) to International House (Noe)
+                    Kansai Airport (KIX) to Dorm (Noe)
                   </h2>
                   <p className="text-sm text-[var(--text-secondary)]">
-                    JR Kansai Airport Rapid and Keihan Main Line Local to Noe Exit 1.
+                    JR Kansai Airport Rapid and Keihan Local train to Noe Station Exit 1.
                   </p>
                 </div>
 
@@ -273,7 +263,7 @@ export function TransitView() {
                 </div>
               </div>
 
-              {/* Clean Architectural Station-to-Station Sequence (Zero Neon Pills) */}
+              {/* Clean Station-to-Station Sequence */}
               <div className="surface-subtle p-4 overflow-x-auto no-scrollbar">
                 <div className="flex items-start justify-between gap-3 min-w-[540px]">
                   {ARRIVAL_SCHEMATIC_STOPS.map((stop, idx) => {
@@ -309,10 +299,10 @@ export function TransitView() {
                 </div>
               </div>
 
-              {/* Single Calm Neutral "Key transfer notes" List (Replaces Red & Amber Glowing Boxes) */}
+              {/* Important Train Tips */}
               <div className="space-y-2.5">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Key transfer notes
+                  Important Train Tips
                 </h3>
                 <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                   <li className="py-3 flex items-start gap-2.5 text-sm text-[var(--text-secondary)]">
@@ -324,7 +314,7 @@ export function TransitView() {
                       <strong className="font-semibold text-[var(--text-primary)]">
                         JR Rapid — Board Cars 1–4 only.
                       </strong>{' '}
-                      Cars 5–8 decouple at Hineno Station and travel south toward Wakayama instead of Tennoji.
+                      Cars 5–8 split off at Hineno Station and go south to Wakayama instead of Tennoji.
                     </span>
                   </li>
                   <li className="py-3 pb-0 flex items-start gap-2.5 text-sm text-[var(--text-secondary)]">
@@ -336,18 +326,18 @@ export function TransitView() {
                       <strong className="font-semibold text-[var(--text-primary)]">
                         Keihan at Kyobashi — Local (普通) only.
                       </strong>{' '}
-                      Express, Sub-Express, and Limited Express trains skip Noe Station (KH05).
+                      Express, Sub-Express, and Limited Express trains skip Noe Station.
                     </span>
                   </li>
                 </ul>
               </div>
             </section>
 
-            {/* Step-by-Step Arrival Timeline */}
+            {/* Airport to Dorm Steps */}
             <section className="surface-card p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                  Step-by-Step Arrival Sequence
+                  Airport to Dorm Steps
                 </h3>
                 <button
                   type="button"
@@ -355,7 +345,7 @@ export function TransitView() {
                   className="btn-secondary"
                 >
                   <Maximize2 className="w-4 h-4" strokeWidth={1.9} />
-                  Dorm Kanji Card
+                  Show Dorm Address
                 </button>
               </div>
               <RailwayStepTimeline steps={ARRIVAL_ROUTE_STEPS} />
@@ -378,10 +368,10 @@ export function TransitView() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-semibold text-[var(--text-primary)]">
-                    Daily Commute Sequence (Noe KH05 → Neyagawashi KH17 → Setsunan)
+                    Dorm to School Steps
                   </h3>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    ~43 min door-to-door (~60–70 min with morning bus queue buffer).
+                    Noe Station → Neyagawashi West Exit Bus Stop #3 → Setsunan University (~43 min ride, allow 60–70 min with queues).
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -390,14 +380,14 @@ export function TransitView() {
                     onClick={() => setKanjiModalKey('neyagawashi')}
                     className="btn-secondary"
                   >
-                    Stop #3 Kanji
+                    Show Bus Stop #3
                   </button>
                   <button
                     type="button"
                     onClick={() => setKanjiModalKey('campus')}
                     className="btn-secondary"
                   >
-                    Campus Kanji
+                    Show School Address
                   </button>
                 </div>
               </div>
@@ -415,11 +405,11 @@ export function TransitView() {
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="space-y-5"
           >
-            {/* Area Filter Pills */}
+            {/* City Filter Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div
                 role="tablist"
-                aria-label="Filter Kansai destinations by city"
+                aria-label="Filter places by city"
                 className="flex flex-wrap items-center gap-2"
               >
                 {AREA_FILTERS.map((area) => {
@@ -451,11 +441,11 @@ export function TransitView() {
               </div>
 
               <span className="text-xs text-[var(--text-muted)]">
-                One-way fares from Keihan Noe Station (KH05)
+                One-way fares starting from Noe Station
               </span>
             </div>
 
-            {/* Clean Route Cards */}
+            {/* Destination Route Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {visibleRoutes.map((route) => {
                 const phpApprox = Math.round(route.fareJpy * fxRate);
@@ -470,7 +460,7 @@ export function TransitView() {
                         <p className="text-xs text-[var(--text-muted)]">
                           {route.area}
                           {route.linkedDay ? ` · ${route.linkedDay}` : ''}
-                          {route.id === 'kyoto-keihan' ? ' · Direct Keihan Rail' : ''}
+                          {route.id === 'kyoto-keihan' ? ' · Direct Keihan Train' : ''}
                         </p>
                         <h3 className="text-base sm:text-lg font-semibold text-[var(--text-primary)] mt-1">
                           {route.destination}
@@ -480,7 +470,6 @@ export function TransitView() {
                         </p>
                       </div>
 
-                      {/* Quiet Inline Metrics Line */}
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 border-y border-[var(--border-subtle)] text-xs">
                         <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
                           {route.durationMin}
@@ -513,7 +502,7 @@ export function TransitView() {
                         rel="noopener noreferrer"
                         className="btn-ghost -mr-2"
                       >
-                        <span>Directions in Google Maps</span>
+                        <span>Open in Google Maps</span>
                         <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.9} />
                       </a>
                     </div>
@@ -530,8 +519,8 @@ export function TransitView() {
                   className="btn-secondary"
                 >
                   {showAllFreeTimeRoutes
-                    ? 'Show fewer routes'
-                    : `Show all ${filteredRoutes.length} routes`}
+                    ? 'Show fewer places'
+                    : `Show all ${filteredRoutes.length} places`}
                 </button>
               </div>
             )}
@@ -539,9 +528,9 @@ export function TransitView() {
         )}
       </AnimatePresence>
 
-      {/* Collapsible Noe Dorm Neighborhood Reference (Progressive Disclosure) */}
+      {/* Collapsible Near the Dorm (Noe) Section */}
       <section
-        aria-labelledby="noe-neighborhood-heading"
+        aria-labelledby="near-dorm-heading"
         className="surface-card overflow-hidden"
       >
         <button
@@ -552,13 +541,13 @@ export function TransitView() {
         >
           <div className="space-y-0.5 min-w-0">
             <h2
-              id="noe-neighborhood-heading"
+              id="near-dorm-heading"
               className="text-sm sm:text-base font-semibold text-[var(--text-primary)]"
             >
-              Noe Exit 1 Neighborhood & 400m Dorm Walk
+              Near the Dorm (Noe)
             </h2>
             <p className="text-xs text-[var(--text-muted)]">
-              Lawson, 7-Bank ATM, Hankyu Oasis evening bento markdowns, and Gamou Park landmarks
+              Lawson, 7-Eleven ATM, Hankyu Oasis discounted bento, and 400m walk from Exit 1
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] shrink-0">
@@ -576,7 +565,7 @@ export function TransitView() {
           <div className="border-t border-[var(--border-subtle)] p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                Exit left at Keihan Noe ticket gate → Exit 1 beside Lawson → turn right along the elevated rail tracks to{' '}
+                Turn left at Noe Station ticket gate → Exit 1 beside Lawson → turn right along the elevated rail tracks to{' '}
                 <span className="font-mono-data text-[var(--text-primary)] font-medium">
                   2-2-26 Chuo, Joto-ku
                 </span>
@@ -615,7 +604,7 @@ export function TransitView() {
         )}
       </section>
 
-      {/* Full-Screen Kanji Show-to-Staff Modal */}
+      {/* Full-Screen Japanese Address Card Modal */}
       <KanjiAddressModal
         activeKey={kanjiModalKey}
         onSelectKey={(k) => setKanjiModalKey(k)}

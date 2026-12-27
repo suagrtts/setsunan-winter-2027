@@ -53,15 +53,15 @@ export function CommuteCalculator() {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      {/* Interactive Target Arrival Calculator */}
+      {/* Departure Time Calculator */}
       <div className="xl:col-span-8 surface-card p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h3 className="text-lg font-semibold text-[var(--text-primary)]">
-              Campus Departure Calculator
+              When Should I Leave the Dorm?
             </h3>
             <p className="text-sm text-[var(--text-secondary)]">
-              Choose your target arrival bell at Setsunan University to compute dorm and train departure times.
+              Pick your class start time at Setsunan University to see when to leave.
             </p>
           </div>
           <label className="inline-flex items-center gap-2 min-h-[44px] px-3 rounded-[10px] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer select-none">
@@ -71,17 +71,16 @@ export function CommuteCalculator() {
               onChange={(e) => setExtraRushBuffer(e.target.checked)}
               className="w-4 h-4 accent-[var(--text-primary)]"
             />
-            Morning rush buffer (+10m)
+            Extra morning queue time (+10m)
           </label>
         </div>
 
-        {/* Preset Selector */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {[
             { id: '09:20' as const, label: '09:20 Class', sub: 'Mon–Thu & Sat' },
             { id: '11:00' as const, label: '11:00 Class', sub: 'Fri Jan 22' },
             { id: '08:50' as const, label: '08:50 Early', sub: 'Orientation / Final' },
-            { id: 'custom' as const, label: 'Custom', sub: 'Pick exact time' },
+            { id: 'custom' as const, label: 'Custom', sub: 'Pick any time' },
           ].map((item) => {
             const active = preset === item.id;
             return (
@@ -113,7 +112,7 @@ export function CommuteCalculator() {
               htmlFor="custom-arrival-time"
               className="text-xs font-medium text-[var(--text-secondary)]"
             >
-              Target arrival at Setsunan Campus
+              Time you want to arrive at school
             </label>
             <input
               id="custom-arrival-time"
@@ -125,7 +124,6 @@ export function CommuteCalculator() {
           </div>
         )}
 
-        {/* Clean Monochrome Architectural Departure Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)] rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-subtle)]">
           <div className="p-4">
             <div className="text-xs font-medium text-[var(--accent-urgent)]">
@@ -141,13 +139,13 @@ export function CommuteCalculator() {
 
           <div className="p-4">
             <div className="text-xs font-medium text-[var(--text-secondary)]">
-              Board Keihan
+              Board Train
             </div>
             <div className="font-mono-data text-2xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">
               {schedule.boardKeihan}
             </div>
             <div className="text-xs text-[var(--text-muted)] mt-0.5">
-              Noe KH05 Local
+              Noe Station Local
             </div>
           </div>
 
@@ -165,7 +163,7 @@ export function CommuteCalculator() {
 
           <div className="p-4">
             <div className="text-xs font-medium text-[var(--text-secondary)]">
-              Campus Gate
+              School Gate
             </div>
             <div className="font-mono-data text-2xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">
               {schedule.arriveCampus}
@@ -177,12 +175,12 @@ export function CommuteCalculator() {
         </div>
       </div>
 
-      {/* Bus Stop #3 & Daily Cost Card */}
+      {/* Bus Stop #3 & Daily Fare Card */}
       <div className="xl:col-span-4 surface-card p-6 flex flex-col justify-between gap-5">
         <div className="space-y-3">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-base font-semibold text-[var(--text-primary)]">
-              Neyagawashi Stop #3
+              Neyagawashi Bus Stop #3
             </h3>
             <span className="font-jp text-xs text-[var(--text-muted)]">
               西口 3番のりば
@@ -190,7 +188,7 @@ export function CommuteCalculator() {
           </div>
 
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            Exit <span className="font-medium text-[var(--text-primary)]">West Exit (西口)</span> at Neyagawashi Station, line up at Bus Stop #3, and alight at{' '}
+            Take <span className="font-medium text-[var(--text-primary)]">West Exit (西口)</span> at Neyagawashi Station, line up at Bus Stop #3, and get off at{' '}
             <span className="font-jp font-medium text-[var(--text-primary)]">
               摂南大学
             </span>
@@ -208,11 +206,10 @@ export function CommuteCalculator() {
           </div>
         </div>
 
-        {/* Cost Tracker */}
         <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
           <div className="flex items-baseline justify-between">
             <span className="text-xs font-medium text-[var(--text-secondary)]">
-              Daily Roundtrip
+              Daily Roundtrip Fare
             </span>
             <span className="font-mono-data text-sm font-semibold text-[var(--text-primary)] tabular-nums">
               ¥1,020–¥1,100
@@ -220,28 +217,28 @@ export function CommuteCalculator() {
           </div>
           <div className="text-xs text-[var(--text-muted)] space-y-1">
             <div className="flex justify-between">
-              <span>Keihan Rail (KH05 ⇄ KH17)</span>
+              <span>Keihan Train (Noe ⇄ Neyagawashi)</span>
               <span className="font-mono-data tabular-nums">¥560</span>
             </div>
             <div className="flex justify-between">
-              <span>Keihan Bus (Stop #3 ⇄ Uni)</span>
+              <span>Keihan Bus (Stop #3 ⇄ School)</span>
               <span className="font-mono-data tabular-nums">¥460–¥540</span>
             </div>
             <div className="flex justify-between text-[var(--text-secondary)]">
-              <span>PHP equivalent / day</span>
+              <span>About in PHP / day</span>
               <span className="font-mono-data tabular-nums">
                 ₱{dailyLowPhp.toLocaleString()}–₱{dailyHighPhp.toLocaleString()}
               </span>
             </div>
             <div className="flex justify-between text-[var(--text-secondary)]">
-              <span>9 campus days est.</span>
+              <span>9 school days est.</span>
               <span className="font-mono-data tabular-nums">
                 ~¥9,540 (≈₱{nineDayPhp.toLocaleString()})
               </span>
             </div>
           </div>
           <p className="text-[11px] text-[var(--text-muted)] pt-1">
-            Not included in ¥85,000 fee — load ¥10,000 onto ICOCA.
+            Not included in the ¥85,000 fee — load ¥10,000 onto your ICOCA card.
           </p>
         </div>
       </div>

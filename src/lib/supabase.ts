@@ -40,8 +40,8 @@ export const supabase: SupabaseClient<Database> | null = isSupabaseConfigured
 const GUEST_VOTER_STORAGE_KEY = 'w27_guest_voter_id';
 
 /**
- * Returns a stable guest voter ID prefixed with `guest_` (matching w27_cohort_votes RLS)
- * so unauthenticated CIT-U students can participate live in the Jan 24 cohort poll.
+ * Returns a stable local fallback voter ID when offline/unconfigured.
+ * Live Supabase w27_cohort_votes writes require an authenticated user (voter_id = user.id).
  */
 export function getOrCreateGuestVoterId(): string {
   try {

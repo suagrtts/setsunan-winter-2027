@@ -178,6 +178,24 @@ export type Database = {
         };
         Relationships: [];
       };
+      w27_memberships: {
+        Row: {
+          approved_via: string;
+          created_at: string;
+          user_id: string;
+        };
+        Insert: {
+          approved_via?: string;
+          created_at?: string;
+          user_id: string;
+        };
+        Update: {
+          approved_via?: string;
+          created_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       w27_packing_items: {
         Row: {
           category: string;
@@ -252,7 +270,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      w27_is_group_member: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      w27_join_group: {
+        Args: { p_code?: string };
+        Returns: boolean;
+      };
     };
     Enums: {
       [_ in never]: never;
@@ -391,3 +416,4 @@ export type ExpenseRow = Tables<'w27_expenses'>;
 export type DayNoteRow = Tables<'w27_day_notes'>;
 export type CohortVoteRow = Tables<'w27_cohort_votes'>;
 export type CohortMessageRow = Tables<'w27_cohort_messages'>;
+export type MembershipRow = Tables<'w27_memberships'>;

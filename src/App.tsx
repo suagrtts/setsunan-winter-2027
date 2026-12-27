@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Languages, Users } from 'lucide-react';
 import type { AppTab, ToolkitSubTab } from './data/tripData';
+import { AuthGate } from './components/AuthGate';
 import { Layout } from './components/Layout';
 import { AuthModal } from './components/AuthModal';
 import { OverviewDashboard } from './components/OverviewDashboard';
@@ -16,7 +17,7 @@ import { useTripStore } from './lib/store';
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('overview');
   const [toolkitSubTab, setToolkitSubTab] = useState<ToolkitSubTab>('toolkit');
-  const { cohortMessages } = useTripStore();
+  const { user, authLoading, cohortMessages } = useTripStore();
 
   const handleNavigateTab = useCallback((tab: AppTab, subTab?: ToolkitSubTab) => {
     setActiveTab(tab);
@@ -25,6 +26,18 @@ export default function App() {
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-[100dvh] bg-[var(--bg-canvas)] text-[var(--text-muted)] flex items-center justify-center">
+        <span className="text-sm font-medium">Loading…</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthGate />;
+  }
 
   return (
     <>
@@ -48,11 +61,10 @@ export default function App() {
             {activeTab === 'packing' && <PackingView />}
             {activeTab === 'toolkit' && (
               <div className="space-y-6">
-                {/* Calm Monochrome Sub-Switcher */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div
                     role="tablist"
-                    aria-label="Toolkit and Cohort sections"
+                    aria-label="Japanese Phrases and Group Board"
                     className="inline-flex items-center p-1 rounded-[10px] bg-[var(--bg-subtle)]"
                   >
                     <button
@@ -67,7 +79,7 @@ export default function App() {
                       }`}
                     >
                       <Languages className="w-4 h-4" strokeWidth={1.75} />
-                      Survival Toolkit
+                      Japanese Phrases
                     </button>
                     <button
                       type="button"
@@ -81,7 +93,7 @@ export default function App() {
                       }`}
                     >
                       <Users className="w-4 h-4" strokeWidth={1.75} />
-                      CIT-U Cohort
+                      Group Board
                       <span className="font-mono-data text-xs text-[var(--text-muted)]">
                         {cohortMessages.length}
                       </span>

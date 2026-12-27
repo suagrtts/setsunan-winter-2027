@@ -9,7 +9,7 @@ interface QuickChip {
 }
 
 const QUICK_CHIPS: QuickChip[] = [
-  { jpy: 500, label: '¥500', hint: 'Transit' },
+  { jpy: 500, label: '¥500', hint: 'Train' },
   { jpy: 1000, label: '¥1,000', hint: 'Meal' },
   { jpy: 2500, label: '¥2,500', hint: 'Daily food' },
   { jpy: 5500, label: '¥5,500', hint: 'Tax-Free' },
@@ -123,10 +123,10 @@ export function CurrencyConverterCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-            JPY ⇄ PHP Converter
+            Yen to Peso Converter
           </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            Instant Osaka price check with 10% Tax-Free math.
+            Quickly convert Osaka prices and check 10% Tax-Free savings.
           </p>
         </div>
 
@@ -173,7 +173,7 @@ export function CurrencyConverterCard({
               className="btn-ghost !text-xs !px-3"
               aria-label={`Edit exchange rate, currently 1 JPY equals ${fxRate.toFixed(2)} PHP`}
             >
-              <span className="text-[var(--text-muted)]">Rate</span>
+              <span className="text-[var(--text-muted)]">Exchange rate</span>
               <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
                 ¥1 = ₱{fxRate.toFixed(2)}
               </span>
@@ -323,11 +323,11 @@ export function CurrencyConverterCard({
                   Save {formatJpy(taxFreeSavingsJpy)} ({formatPhp(taxFreeSavingsPhp)})
                 </span>
                 <p className="text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                  Net price{' '}
+                  Final price{' '}
                   <span className="font-mono-data text-[var(--text-primary)]">
                     {formatJpy(taxFreeNetJpy)} ({formatPhp(taxFreeNetJpy * fxRate)})
                   </span>{' '}
-                  with physical passport at checkout.
+                  — show your physical passport at checkout.
                 </p>
               </>
             ) : (
@@ -337,11 +337,11 @@ export function CurrencyConverterCard({
                   <span className="font-mono-data tabular-nums">¥5,500</span>
                 </span>
                 <p className="text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                  Add{' '}
+                  Spend{' '}
                   <span className="font-mono-data text-[var(--text-primary)]">
                     {formatJpy(remainingForTaxFree)}
                   </span>{' '}
-                  in one store to unlock 10% off at Don Quijote, Uniqlo, or Yodobashi.
+                  more in one store to get 10% off at Don Quijote, Uniqlo, or Yodobashi.
                 </p>
               </>
             )}
@@ -355,7 +355,7 @@ export function CurrencyConverterCard({
             className="btn-secondary shrink-0 !text-xs !px-3.5"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>Log {formatJpy(numericJpy)}</span>
+            <span>Add {formatJpy(numericJpy)}</span>
           </button>
         )}
       </div>

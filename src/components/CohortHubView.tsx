@@ -7,7 +7,6 @@ import {
   Circle,
   Copy,
   ExternalLink,
-  LogIn,
   Send,
   Trash2,
 } from 'lucide-react';
@@ -22,6 +21,11 @@ type FilterTag = 'All' | 'Flights' | 'Meetup' | 'Food' | 'Question';
 
 const FILTER_TAGS: FilterTag[] = ['All', 'Flights', 'Meetup', 'Food', 'Question'];
 const COMPOSER_TAGS: CohortTag[] = ['Flights', 'Meetup', 'Food', 'Question', 'General'];
+
+function cleanDefaultName(name: string): string {
+  if (!name || name === 'CIT-U Delegate') return '';
+  return name;
+}
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -51,8 +55,6 @@ export function CohortHubView() {
     user,
     profile,
     voterId,
-    isCloudEnabled,
-    openAuthModal,
     cohortMessages,
     cohortLoading,
     postCohortMessage,
@@ -62,7 +64,7 @@ export function CohortHubView() {
 
   const [activeFilter, setActiveFilter] = useState<FilterTag>('All');
   const [authorName, setAuthorName] = useState(
-    profile.displayName === 'CIT-U Delegate' ? '' : profile.displayName
+    cleanDefaultName(profile.displayName)
   );
   const [tag, setTag] = useState<CohortTag>('Flights');
   const [flightInfo, setFlightInfo] = useState('');
@@ -142,24 +144,22 @@ export function CohortHubView() {
     setSubmitting(true);
     setFeedback(null);
     try {
+      const fallbackName = cleanDefaultName(profile.displayName) || 'CIT-U Student';
       const result = await postCohortMessage({
-        authorName: authorName.trim() || profile.displayName || 'CIT-U Delegate',
+        authorName: authorName.trim() || fallbackName,
         tag,
         body: body.trim(),
         flightInfo: flightInfo.trim(),
       });
 
-      if (result.error && result.mode === 'local') {
+      if (result.error) {
         setFeedback({
-          text: 'Saved on this device (cloud sync returned a notice).',
-        });
-      } else if (result.mode === 'cloud') {
-        setFeedback({
-          text: 'Broadcasted live to the CIT-U cohort board.',
+          urgent: true,
+          text: 'Could not sync right now — saved on this device.',
         });
       } else {
         setFeedback({
-          text: 'Saved locally on this device. Sign in to broadcast live to all 12 students.',
+          text: 'Posted to the group board.',
         });
       }
 
@@ -184,58 +184,42 @@ export function CohortHubView() {
     (PROGRAM_INFO.cituCount / PROGRAM_INFO.cohortTotal) * 100
   );
 
+  const signedInLabel = cleanDefaultName(profile.displayName) || user?.email || 'Student';
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-            CIT-U Cohort Hub
+            CIT-U Group Board
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            Coordinate flights, Noe dorm meetups, dinner plans, and pre-departure questions with our 12 CIT-U delegates.
+            Share flight times, plan dorm meetups, drop food spots, and ask classmates questions.
           </p>
         </div>
 
-        {user && isCloudEnabled ? (
-          <p className="text-xs font-medium text-[var(--text-muted)] shrink-0">
-            Live cloud sync · <span className="text-[var(--text-primary)]">{profile.displayName}</span>
-          </p>
-        ) : (
-          <button
-            type="button"
-            onClick={openAuthModal}
-            className="btn-secondary shrink-0"
-          >
-            <LogIn className="w-4 h-4" strokeWidth={1.9} />
-            Sign in to broadcast live
-          </button>
-        )}
+        <p className="text-xs font-medium text-[var(--text-muted)] shrink-0">
+          Posting as <span className="text-[var(--text-primary)]">{signedInLabel}</span>
+        </p>
       </div>
 
       {/* Asymmetrical 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Main Column: Live Cohort Board */}
+        {/* Left Main Column: Live Group Board */}
         <div className="lg:col-span-8 space-y-6 min-w-0">
           {/* Composer Card */}
           <form
             onSubmit={(e) => void handleSubmit(e)}
             className="surface-card p-6 space-y-4"
-            aria-labelledby="cohort-composer-heading"
+            aria-labelledby="group-composer-heading"
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2
-                id="cohort-composer-heading"
-                className="text-base font-semibold text-[var(--text-primary)]"
-              >
-                Post an Update
-              </h2>
-              {!user && (
-                <span className="text-xs text-[var(--text-muted)]">
-                  Guest drafts stay on this device until signed in
-                </span>
-              )}
-            </div>
+            <h2
+              id="group-composer-heading"
+              className="text-base font-semibold text-[var(--text-primary)]"
+            >
+              Post to the Group
+            </h2>
 
             {/* Topic Tags */}
             <div className="flex flex-wrap gap-1.5">
@@ -259,22 +243,22 @@ export function CohortHubView() {
               })}
             </div>
 
-            {/* Display Name + Optional Flight Window */}
+            {/* Name + Optional Flight Info */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <label
-                  htmlFor="cohort-author-name"
+                  htmlFor="group-author-name"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Display Name
+                  Your Name
                 </label>
                 <input
-                  id="cohort-author-name"
+                  id="group-author-name"
                   type="text"
                   maxLength={48}
                   value={authorName}
                   onChange={(e) => setAuthorName(e.target.value)}
-                  placeholder={profile.displayName || 'e.g. Kieth'}
+                  placeholder={cleanDefaultName(profile.displayName) || 'e.g. Kieth'}
                   className="input-field"
                 />
               </div>
@@ -282,10 +266,10 @@ export function CohortHubView() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label
-                    htmlFor="cohort-flight-info"
+                    htmlFor="group-flight-info"
                     className="block text-xs font-medium text-[var(--text-secondary)]"
                   >
-                    Flight / Window (optional)
+                    Flight / Arrival time (optional)
                   </label>
                   {savedFlightSnippet && (
                     <button
@@ -298,7 +282,7 @@ export function CohortHubView() {
                   )}
                 </div>
                 <input
-                  id="cohort-flight-info"
+                  id="group-flight-info"
                   type="text"
                   maxLength={80}
                   value={flightInfo}
@@ -313,7 +297,7 @@ export function CohortHubView() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
-                  htmlFor="cohort-message-body"
+                  htmlFor="group-message-body"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
                   Message *
@@ -323,7 +307,7 @@ export function CohortHubView() {
                 </span>
               </div>
               <textarea
-                id="cohort-message-body"
+                id="group-message-body"
                 rows={3}
                 maxLength={400}
                 value={body}
@@ -331,7 +315,7 @@ export function CohortHubView() {
                   setBody(e.target.value);
                   if (feedback) setFeedback(null);
                 }}
-                placeholder="Share arrival timing to split JR Rapid seats, suggest a Dotonbori meetup, or ask a question..."
+                placeholder="Share your flight arrival time, suggest a dinner spot, or ask classmates a question..."
                 className="input-field py-2.5 resize-y"
               />
             </div>
@@ -352,32 +336,21 @@ export function CohortHubView() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 self-end sm:self-auto">
-                {!user && isCloudEnabled && (
-                  <button
-                    type="button"
-                    onClick={openAuthModal}
-                    className="btn-ghost"
-                  >
-                    Sign in
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="btn-primary disabled:opacity-50"
-                >
-                  <Send className="w-4 h-4" strokeWidth={1.9} />
-                  {user && isCloudEnabled ? 'Broadcast Live' : 'Post Note'}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="btn-primary disabled:opacity-50 self-end sm:self-auto"
+              >
+                <Send className="w-4 h-4" strokeWidth={1.9} />
+                Post Message
+              </button>
             </div>
           </form>
 
           {/* Filter Pills Bar */}
           <div
             role="tablist"
-            aria-label="Filter cohort messages by tag"
+            aria-label="Filter group messages by topic"
             className="flex flex-wrap items-center gap-2"
           >
             {FILTER_TAGS.map((f) => {
@@ -404,7 +377,7 @@ export function CohortHubView() {
             })}
           </div>
 
-          {/* Cohort Message Feed */}
+          {/* Group Message Feed */}
           {cohortLoading && cohortMessages.length === 0 ? (
             <div className="space-y-3" aria-busy="true">
               {[0, 1, 2].map((i) => (
@@ -427,10 +400,10 @@ export function CohortHubView() {
           ) : filteredMessages.length === 0 ? (
             <div className="surface-card p-6 text-center space-y-2">
               <p className="text-sm font-medium text-[var(--text-primary)]">
-                No updates tagged “{activeFilter}” yet
+                No posts under “{activeFilter}” yet
               </p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Post an update above or switch back to all messages.
+                Start the thread above or view all posts.
               </p>
               <div className="pt-2">
                 <button
@@ -438,7 +411,7 @@ export function CohortHubView() {
                   onClick={() => setActiveFilter('All')}
                   className="btn-secondary"
                 >
-                  Show All Messages
+                  Show All Posts
                 </button>
               </div>
             </div>
@@ -471,13 +444,11 @@ export function CohortHubView() {
                                 {msg.authorName}
                               </span>
                               <span className="chip-neutral">{msg.tag}</span>
-                              <span className="text-xs text-[var(--text-muted)]">
-                                {isStarter
-                                  ? 'Pinned'
-                                  : msg.isLocalOnly
-                                    ? 'Local draft'
-                                    : 'Live'}
-                              </span>
+                              {isStarter && (
+                                <span className="text-xs text-[var(--text-muted)]">
+                                  Pinned
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--text-muted)]">
@@ -519,16 +490,16 @@ export function CohortHubView() {
           )}
         </div>
 
-        {/* Right Sidebar: Quiet Program Roster & Official Contacts */}
+        {/* Right Sidebar: Trip Group & Official Contacts */}
         <aside className="lg:col-span-4 space-y-5">
-          {/* Compact Cohort Composition */}
+          {/* Trip Group Summary */}
           <section className="surface-card p-6 space-y-4">
             <div className="space-y-1">
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                Program Cohort
+                Trip Group
               </h2>
               <p className="text-xs text-[var(--text-muted)] font-mono-data tabular-nums">
-                {PROGRAM_INFO.cituCount} CIT-U · {PROGRAM_INFO.cohortTotal} total · {PROGRAM_INFO.universitiesCount} universities
+                {PROGRAM_INFO.cituCount} CIT-U · {PROGRAM_INFO.cohortTotal} students · {PROGRAM_INFO.universitiesCount} schools
               </p>
             </div>
 
@@ -540,7 +511,7 @@ export function CohortHubView() {
                 />
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                {PROGRAM_INFO.cohortSummary}.
+                12 CIT-U students joining 28 total participants from 4 partner universities in Osaka.
               </p>
             </div>
 
@@ -557,11 +528,11 @@ export function CohortHubView() {
             </div>
           </section>
 
-          {/* Setsunan LINE & Global Center */}
+          {/* Setsunan LINE & Contact */}
           <section className="surface-card p-6 space-y-4">
             <div className="space-y-1">
               <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                Setsunan LINE & Global Center
+                Setsunan LINE & Contact
               </h2>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                 {PROGRAM_INFO.lineContact.instruction}
@@ -588,7 +559,7 @@ export function CohortHubView() {
                   onClick={() =>
                     void handleCopy('email', KEY_LOCATIONS.campus.email ?? '')
                   }
-                  aria-label="Copy Setsunan Global Center email"
+                  aria-label="Copy Setsunan email"
                   className="min-h-[44px] min-w-[44px] -mr-2 rounded-[8px] inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
                 >
                   {copiedKey === 'email' ? (
@@ -611,7 +582,7 @@ export function CohortHubView() {
                   onClick={() =>
                     void handleCopy('phone', KEY_LOCATIONS.campus.phone ?? '')
                   }
-                  aria-label="Copy Setsunan Global Center phone"
+                  aria-label="Copy Setsunan phone number"
                   className="min-h-[44px] min-w-[44px] -mr-2 rounded-[8px] inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
                 >
                   {copiedKey === 'phone' ? (
@@ -624,7 +595,7 @@ export function CohortHubView() {
             </div>
           </section>
 
-          {/* Collapsible Ms. Jessa Key Deadlines */}
+          {/* Collapsible Ms. Jessa's Deadlines */}
           <section className="surface-card overflow-hidden">
             <button
               type="button"
@@ -634,10 +605,10 @@ export function CohortHubView() {
             >
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Ms. Jessa Key Deadlines
+                  Ms. Jessa's Deadlines
                 </h2>
                 <p className="text-xs text-[var(--text-muted)] font-mono-data tabular-nums">
-                  {msJessaDeadlines.filter((d) => d.isDone).length} / {msJessaDeadlines.length} completed
+                  {msJessaDeadlines.filter((d) => d.isDone).length} / {msJessaDeadlines.length} done
                 </p>
               </div>
               <ChevronDown

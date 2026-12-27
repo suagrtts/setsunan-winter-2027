@@ -13,8 +13,7 @@ export function DayNotesSection({
   dayShortLabel,
 }: DayNotesSectionProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { dayNotes, addDayNote, deleteDayNote, user, isCloudEnabled } =
-    useTripStore();
+  const { dayNotes, addDayNote, deleteDayNote } = useTripStore();
 
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [title, setTitle] = useState('');
@@ -28,7 +27,7 @@ export function DayNotesSection({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setErrorMsg('Enter a title for this reminder or stop.');
+      setErrorMsg('Enter a title for this reminder or place.');
       return;
     }
     addDayNote({
@@ -57,12 +56,11 @@ export function DayNotesSection({
             id="personal-day-notes-heading"
             className="text-base font-semibold text-[var(--text-primary)]"
           >
-            Notes for {dayShortLabel}
+            Your Notes for {dayShortLabel}
           </h3>
           <p className="text-xs text-[var(--text-muted)]">
             <span className="font-mono-data tabular-nums">{notesForDay.length}</span>{' '}
-            {notesForDay.length === 1 ? 'note' : 'notes'} ·{' '}
-            {user && isCloudEnabled ? 'Synced to account' : 'Saved on this device'}
+            {notesForDay.length === 1 ? 'note' : 'notes'} saved
           </p>
         </div>
 
@@ -102,7 +100,7 @@ export function DayNotesSection({
                   htmlFor={`note-title-${tripDayIso}`}
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Stop, restaurant, or reminder *
+                  Place, restaurant, or reminder *
                 </label>
                 <input
                   id={`note-title-${tripDayIso}`}
@@ -112,7 +110,7 @@ export function DayNotesSection({
                     setTitle(e.target.value);
                     if (errorMsg) setErrorMsg(null);
                   }}
-                  placeholder="e.g. Ichiran Ramen or Meet CIT-U lobby"
+                  placeholder="e.g. Ichiran Ramen or Meet at dorm lobby"
                   className="input-field"
                   maxLength={90}
                 />
@@ -172,7 +170,7 @@ export function DayNotesSection({
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Budget note, friend's request, or store hours"
+                  placeholder="Store hours, budget reminder, or meetup info"
                   className="input-field py-2.5 resize-y"
                   maxLength={280}
                 />
@@ -187,7 +185,7 @@ export function DayNotesSection({
                   Cancel
                 </button>
                 <button type="submit" className="btn-primary">
-                  Save Day Note
+                  Save Note
                 </button>
               </div>
             </div>
@@ -198,7 +196,7 @@ export function DayNotesSection({
       {/* Saved Notes List */}
       {notesForDay.length === 0 ? (
         <p className="text-sm text-[var(--text-muted)] pt-1">
-          No notes saved for {dayShortLabel}. Add custom restaurants, meetup times, or reminders above.
+          No notes for {dayShortLabel} yet. Add dinner spots, meetup times, or personal reminders here.
         </p>
       ) : (
         <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">

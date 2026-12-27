@@ -43,6 +43,15 @@ const PHRASE_CATEGORIES: PhraseCategory[] = [
   'Emergency',
 ];
 
+const PHRASE_CATEGORY_LABELS: Record<PhraseCategory, string> = {
+  'Arrival & Transit': 'Airport & Trains',
+  'Keihan Bus & Campus': 'Bus & School',
+  'Dining & Conbini': 'Food & Convenience Stores',
+  'Shopping & Tax-Free': 'Shopping & Tax-Free',
+  'Osaka-ben Fun': 'Osaka Slang',
+  Emergency: 'Emergency',
+};
+
 const INITIAL_PHRASE_LIMIT = 6;
 
 function EtiquetteIcon({ index }: { index: number }) {
@@ -134,32 +143,32 @@ export function ToolkitView() {
       {/* Page Title */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
-          Japanese Survival Toolkit
+          Japanese Phrases & Help
         </h1>
         <p className="text-sm text-[var(--text-secondary)] mt-1">
-          Spoken Osaka phrases, flashcard practice for Classes 1–9, Setsunan contacts, and local rules.
+          Everyday Osaka phrases, practice cards for class, emergency contacts, and local rules.
         </p>
       </div>
 
-      {/* Section 1: Interactive Japanese Survival Phrasebook & Flashcards */}
+      {/* Section 1: Useful Japanese Phrases & Practice Cards */}
       <section
-        aria-label="Japanese Survival Phrasebook and Flashcards"
+        aria-label="Useful Japanese Phrases and Practice Cards"
         className="surface-card p-6 sm:p-7 space-y-5 min-w-0"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-              Survival Phrasebook
+              Useful Japanese Phrases
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-              Tap Speak for pronunciation or switch to Flashcard Study before Jan 8.
+              Tap Speak to hear it out loud, or switch to Practice Cards before Jan 8.
             </p>
           </div>
 
           <div
             className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 shrink-0"
             role="group"
-            aria-label="Phrasebook display mode"
+            aria-label="Phrase display mode"
           >
             <button
               type="button"
@@ -176,7 +185,7 @@ export function ToolkitView() {
               }
             >
               <BookOpen className="w-4 h-4" strokeWidth={1.9} />
-              <span>Phrasebook</span>
+              <span>Phrase List</span>
             </button>
 
             <button
@@ -194,7 +203,7 @@ export function ToolkitView() {
               }
             >
               <Layers className="w-4 h-4" strokeWidth={1.9} />
-              <span>Flashcard Study</span>
+              <span>Practice Cards</span>
             </button>
           </div>
         </div>
@@ -246,7 +255,7 @@ export function ToolkitView() {
                         }
                   }
                 >
-                  <span>{cat}</span>
+                  <span>{cat === 'All' ? 'All' : PHRASE_CATEGORY_LABELS[cat]}</span>
                   <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
                     {count}
                   </span>
@@ -310,7 +319,7 @@ export function ToolkitView() {
                             : 'var(--text-muted)',
                         }}
                       >
-                        {entry.category}
+                        {PHRASE_CATEGORY_LABELS[entry.category]}
                       </span>
 
                       <p className="font-jp text-xl sm:text-2xl font-semibold text-[var(--text-primary)] leading-snug break-words">
@@ -424,17 +433,17 @@ export function ToolkitView() {
         )}
       </section>
 
-      {/* Section 2: Official & Emergency Contacts (Calm Airy Hairline List) */}
+      {/* Section 2: Important & Emergency Contacts (Calm Airy Hairline List) */}
       <section
-        aria-label="Official and Emergency Contacts"
+        aria-label="Important and Emergency Contacts"
         className="surface-card p-6 sm:p-7 space-y-4 min-w-0"
       >
         <div>
           <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-            Official & Emergency Contacts
+            Important & Emergency Contacts
           </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            One-tap dial, email, or copy for Setsunan Global Center, dorm reception, and Japan 24/7 hotlines.
+            Tap to call, email, or copy numbers for Setsunan University, the dorm, and 24/7 Japan hotlines.
           </p>
         </div>
 
@@ -624,17 +633,17 @@ export function ToolkitView() {
         </div>
       </section>
 
-      {/* Section 3: Osaka & Japan Survival Etiquette */}
+      {/* Section 3: Local Etiquette & Tips */}
       <section
-        aria-label="Quick Japan Etiquette and Survival Rules"
+        aria-label="Local Etiquette and Tips"
         className="surface-card p-6 sm:p-7 space-y-4 min-w-0"
       >
         <div>
           <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-            Osaka & Japan Etiquette
+            Local Etiquette & Tips
           </h2>
           <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            Five local habits for daily trains, Keihan buses, and Tax-Free shopping.
+            Five everyday rules for trains, buses, and shopping in Osaka.
           </p>
         </div>
 
@@ -655,8 +664,8 @@ export function ToolkitView() {
         </ul>
       </section>
 
-      {/* Section 4: Collapsible Pre-Departure App Kit */}
-      <section aria-label="Essential Japan Travel Apps" className="surface-card p-6 min-w-0">
+      {/* Section 4: Collapsible Apps to Download */}
+      <section aria-label="Apps to Download" className="surface-card p-6 min-w-0">
         <button
           type="button"
           onClick={() => setAppsExpanded((v) => !v)}
@@ -670,7 +679,7 @@ export function ToolkitView() {
             />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
-                Pre-Departure App Kit
+                Apps to Download
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 LINE · Welcome Suica / ICOCA · Google Maps · Google Translate · Visit Japan Web
@@ -746,7 +755,7 @@ export function ToolkitView() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <span className="text-xs text-[var(--text-muted)] font-medium">
-                    {largePhrase.category}
+                    {PHRASE_CATEGORY_LABELS[largePhrase.category]}
                   </span>
                   <p className="text-sm font-medium text-[var(--text-secondary)] mt-1">
                     {largePhrase.english}

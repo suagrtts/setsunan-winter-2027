@@ -3,8 +3,8 @@ import {
   CalendarDays,
   Cloud,
   Compass,
-  HardDrive,
   Languages,
+  LogOut,
   Luggage,
   Moon,
   Sun,
@@ -89,11 +89,10 @@ function BrandMark() {
 
 export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
   const {
-    user,
     profile,
     syncStatus,
-    isCloudEnabled,
     openAuthModal,
+    signOut,
     theme,
     toggleTheme,
     checklist,
@@ -115,21 +114,21 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     () => [
       {
         id: 'overview',
-        label: 'Overview',
+        label: 'Home',
         mobileLabel: 'Home',
         icon: Compass,
         count: remainingDeadlines > 0 ? remainingDeadlines : undefined,
       },
       {
         id: 'itinerary',
-        label: 'Itinerary',
-        mobileLabel: 'Plan',
+        label: 'Schedule',
+        mobileLabel: 'Schedule',
         icon: CalendarDays,
       },
       {
         id: 'transit',
-        label: 'Transit',
-        mobileLabel: 'Rail',
+        label: 'Trains & Maps',
+        mobileLabel: 'Trains',
         icon: TrainFront,
       },
       {
@@ -141,13 +140,13 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
       {
         id: 'packing',
         label: 'Packing',
-        mobileLabel: 'Pack',
+        mobileLabel: 'Packing',
         icon: Luggage,
       },
       {
         id: 'toolkit',
-        label: 'Toolkit & Cohort',
-        mobileLabel: 'Tools',
+        label: 'Phrases & Group',
+        mobileLabel: 'Group',
         icon: Languages,
       },
     ],
@@ -158,15 +157,12 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
   const phtTime = formatZonedTime(now, 'Asia/Manila');
   const countdownText = computeCountdownCompact(now);
 
-  const syncLabel = user
-    ? syncStatus === 'syncing'
-      ? 'Syncing…'
+  const syncLabel =
+    syncStatus === 'syncing'
+      ? 'Saving…'
       : syncStatus === 'error'
-        ? 'Sync paused'
-        : 'Cloud synced'
-    : isCloudEnabled
-      ? 'Local · Sign in'
-      : 'Local mode';
+        ? 'Offline copy'
+        : 'Saved online';
 
   return (
     <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -188,7 +184,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 {PROGRAM_INFO.brandShort}
               </div>
               <div className="text-[11.5px] text-[var(--text-muted)] truncate">
-                Setsunan Winter 2027
+                Osaka Winter 2027
               </div>
             </div>
           </button>
@@ -237,14 +233,10 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
             onClick={openAuthModal}
             className="w-full min-h-[44px] px-2.5 py-2 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center gap-2.5 text-left cursor-pointer"
           >
-            {user ? (
-              <Cloud className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
-            ) : (
-              <HardDrive className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.75} />
-            )}
+            <Cloud className="w-4 h-4 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-medium text-[var(--text-primary)] truncate">
-                {user ? profile.displayName : 'Sync account'}
+                {profile.displayName}
               </div>
               <div className="text-[11px] text-[var(--text-muted)] truncate">{syncLabel}</div>
             </div>
@@ -253,17 +245,24 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="w-full min-h-[44px] px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="w-full min-h-[44px] px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center gap-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
-            <span className="flex items-center gap-2.5">
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" strokeWidth={1.75} />
-              ) : (
-                <Moon className="w-4 h-4" strokeWidth={1.75} />
-              )}
-              <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
-            </span>
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4" strokeWidth={1.75} />
+            ) : (
+              <Moon className="w-4 h-4" strokeWidth={1.75} />
+            )}
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="w-full min-h-[44px] px-2.5 rounded-[9px] hover:bg-[var(--bg-subtle)] transition-colors flex items-center gap-2.5 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" strokeWidth={1.75} />
+            <span>Sign out</span>
           </button>
         </div>
       </aside>
@@ -285,7 +284,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               </span>
             </button>
 
-            {/* Plain-Text Inline Time & Countdown Readout (ZERO pill borders, ZERO red box) */}
+            {/* Plain-Text Inline Time & Countdown Readout */}
             <div className="hidden sm:flex items-center gap-2 text-xs text-[var(--text-muted)] whitespace-nowrap shrink-0">
               <span>
                 Osaka{' '}
@@ -316,7 +315,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               <button
                 type="button"
                 onClick={toggleTheme}
-                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 className="lg:hidden min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center rounded-[8px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
               >
                 {theme === 'dark' ? (
@@ -329,12 +328,12 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               <button
                 type="button"
                 onClick={openAuthModal}
-                aria-label="Account and cloud sync"
+                aria-label="Account settings"
                 className="min-h-[44px] min-w-[44px] sm:px-3 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-[8px] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <User className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span className="hidden sm:inline text-[var(--text-primary)]">
-                  {user ? profile.displayName : 'Sign in'}
+                  {profile.displayName}
                 </span>
               </button>
             </div>

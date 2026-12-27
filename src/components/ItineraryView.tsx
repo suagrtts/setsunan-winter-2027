@@ -27,15 +27,15 @@ interface ItineraryViewProps {
 function getDayCategoryLabel(dayType: ItineraryDay['dayType']): string {
   switch (dayType) {
     case 'field-trip':
-      return 'Official Field Trip';
+      return 'Field Trip';
     case 'culture':
-      return 'Cultural Event';
+      return 'Cultural Activity';
     case 'graduation':
       return 'Presentation & Farewell';
     case 'free-day':
-      return 'Full Free Day';
+      return 'Free Day';
     case 'class':
-      return 'Campus Classes';
+      return 'Classes';
     case 'arrival':
       return 'Arrival';
     case 'departure':
@@ -48,9 +48,9 @@ function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
     case 'trip':
       return 'Field Trip';
     case 'culture':
-      return 'Culture';
+      return 'Activity';
     case 'event':
-      return 'Program Event';
+      return 'Event';
     default:
       return null;
   }
@@ -93,11 +93,11 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
     selectedDay.weatherTip?.toUpperCase().includes('CRITICAL')
   );
 
-  const baseLabel =
+  const areaLabel =
     selectedDay.dayType === 'field-trip'
-      ? 'Setsunan Field Excursion'
+      ? 'Field Trip'
       : selectedDay.campusDay
-        ? 'Setsunan Neyagawa'
+        ? 'Setsunan University'
         : 'Osaka / Kansai';
 
   return (
@@ -106,10 +106,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-            13-Day Program Schedule
+            13-Day Trip Schedule
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
-            Jan 17 – Jan 29, 2027 · Official Setsunan timetable, excursions, and Kansai afternoons.
+            Jan 17 – Jan 29, 2027 · Setsunan classes, field trips, and afternoon ideas.
           </p>
         </div>
 
@@ -121,7 +121,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               selectedDay.hasFreeDayPoll ? 'btn-primary' : 'btn-secondary'
             }
           >
-            <span>Sun Jan 24 Poll</span>
+            <span>Jan 24 Group Poll</span>
             <span className="font-mono-data text-xs opacity-75 tabular-nums">
               ({pollVotes.length})
             </span>
@@ -132,7 +132,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               type="button"
               disabled={selectedDayIndex === 0}
               onClick={() => handleStepDay(-1)}
-              aria-label="Previous trip day"
+              aria-label="Previous day"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" strokeWidth={2} />
@@ -144,7 +144,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               type="button"
               disabled={selectedDayIndex === ITINERARY_DAYS.length - 1}
               onClick={() => handleStepDay(1)}
-              aria-label="Next trip day"
+              aria-label="Next day"
               className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" strokeWidth={2} />
@@ -157,7 +157,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
       <div className="lg:hidden">
         <div
           role="tablist"
-          aria-label="Trip days horizontal selector"
+          aria-label="Choose a trip day"
           className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-1"
         >
           {ITINERARY_DAYS.map((day, idx) => {
@@ -192,7 +192,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                   )}
                 </div>
                 <span className="font-mono-data text-sm font-semibold tabular-nums mt-1">
-                  {day.shortDate.replace('Jan ', 'Jan ')}
+                  {day.shortDate}
                 </span>
               </button>
             );
@@ -200,11 +200,11 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         </div>
       </div>
 
-      {/* Main Split Workspace: Quiet Vertical Sticky Rail (lg+) + Spacious Day Canvas */}
+      {/* Main Split Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Desktop Vertical 13-Day Rail */}
         <aside
-          aria-label="13-day schedule navigation"
+          aria-label="13-day schedule list"
           className="hidden lg:block lg:col-span-4 xl:col-span-3 surface-card p-2 sticky top-20"
         >
           <div role="tablist" aria-orientation="vertical" className="space-y-0.5">
@@ -241,7 +241,6 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                         : 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    {/* Crisp 2px neutral left indicator on active row */}
                     {active && (
                       <span
                         aria-hidden="true"
@@ -301,7 +300,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-6"
             >
-              {/* Clean Architectural Day Header + Single Inline Metadata Strip */}
+              {/* Day Header + Inline Info Strip */}
               <section className="surface-card p-6 space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
@@ -319,13 +318,13 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                       onClick={() => onNavigateTab('transit')}
                       className="btn-ghost shrink-0 -mr-2"
                     >
-                      <span>Transit route</span>
+                      <span>Directions</span>
                       <ArrowRight className="w-4 h-4" strokeWidth={1.9} />
                     </button>
                   )}
                 </div>
 
-                {/* Single Clean Inline Operational Strip (replaces 3 boxed cards) */}
+                {/* Single Clean Inline Info Strip */}
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-4 border-t border-[var(--border-subtle)] text-sm">
                   <div className="flex items-baseline gap-2">
                     <span className="text-xs text-[var(--text-muted)]">
@@ -338,23 +337,23 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
 
                   <div className="flex items-baseline gap-2">
                     <span className="text-xs text-[var(--text-muted)]">
-                      Base
+                      Area
                     </span>
                     <span className="font-medium text-[var(--text-primary)]">
-                      {baseLabel}
+                      {areaLabel}
                     </span>
                   </div>
 
                   <div className="flex items-baseline gap-2">
                     <span className="text-xs text-[var(--text-muted)]">
-                      Core transit
+                      Est. fare
                     </span>
                     <span className="font-mono-data font-medium text-[var(--text-primary)] tabular-nums">
                       {selectedDay.commuteCostJpy > 0
                         ? `¥${selectedDay.commuteCostJpy.toLocaleString()}`
                         : selectedDay.dayType === 'field-trip'
                           ? 'Included'
-                          : 'Varies'}
+                          : 'Depends on plan'}
                     </span>
                     {selectedDay.commuteCostJpy > 0 && (
                       <span className="font-mono-data text-xs text-[var(--text-muted)] tabular-nums">
@@ -364,7 +363,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                   </div>
                 </div>
 
-                {/* Quiet Inline Weather / Prep Note (NO glowing tinted box) */}
+                {/* Quiet Weather / Prep Tip */}
                 {selectedDay.weatherTip && (
                   <div className="flex items-start gap-2.5 pt-3 border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] leading-relaxed">
                     {isCriticalCold ? (
@@ -381,7 +380,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                     <p>
                       {isCriticalCold && (
                         <span className="font-semibold text-[var(--accent-urgent)] mr-1">
-                          Cold wind note:
+                          Cold wind tip:
                         </span>
                       )}
                       {selectedDay.weatherTip.replace(/^CRITICAL COLD ALERT:\s*/i, '')}
@@ -390,10 +389,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 )}
               </section>
 
-              {/* Spotlight Live Cohort Poll upfront on Sun Jan 24 */}
+              {/* Show Jan 24 Group Poll upfront on Sunday Jan 24 */}
               {selectedDay.hasFreeDayPoll && <FreeDayPoll />}
 
-              {/* Official Setsunan Timetable */}
+              {/* Setsunan Class & Program Schedule */}
               <section
                 aria-labelledby="official-timetable-heading"
                 className="surface-card p-6 space-y-4"
@@ -403,10 +402,10 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                     id="official-timetable-heading"
                     className="text-base font-semibold text-[var(--text-primary)]"
                   >
-                    Official Setsunan Timetable
+                    Setsunan Schedule
                   </h3>
                   <span className="font-mono-data text-xs text-[var(--text-muted)]">
-                    JST (UTC+9)
+                    Japan time (JST)
                   </span>
                 </div>
 
@@ -447,7 +446,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 </div>
               </section>
 
-              {/* Curated Kansai Free-Time Plan + Personal Day Notes */}
+              {/* Afternoon Ideas + Personal Day Notes */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 <section
                   aria-labelledby="freetime-plan-heading"
@@ -455,7 +454,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 >
                   <div className="space-y-1">
                     <p className="text-xs font-medium text-[var(--text-muted)]">
-                      Free-Time Plan · {selectedDay.freeTimePlan.area}
+                      Free-Time Idea · {selectedDay.freeTimePlan.area}
                     </p>
                     <h3
                       id="freetime-plan-heading"
@@ -480,11 +479,11 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                     ))}
                   </ul>
 
-                  {/* Quiet Neutral Transit Shortcut */}
+                  {/* How to Get There Box */}
                   <div className="surface-subtle p-4 space-y-3">
                     <div className="space-y-1">
                       <div className="text-xs font-medium text-[var(--text-muted)]">
-                        Transit shortcut
+                        How to get there
                       </div>
                       <p className="text-xs text-[var(--text-primary)] leading-relaxed">
                         {selectedDay.freeTimePlan.transitShortcut}
@@ -504,7 +503,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                           onClick={() => onNavigateTab('transit')}
                           className="btn-secondary"
                         >
-                          Open Transit Guide
+                          Open Trains & Maps
                         </button>
                       )}
                       <a
@@ -532,7 +531,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
             </motion.div>
           </AnimatePresence>
 
-          {/* Progressive Disclosure for Jan 24 Poll on Non-Free Days */}
+          {/* Collapsible Jan 24 Group Poll on Other Days */}
           {!selectedDay.hasFreeDayPoll && (
             <div className="surface-card overflow-hidden">
               <button
@@ -543,13 +542,13 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               >
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-[var(--text-primary)]">
-                    Sunday, Jan 24 Free Day Cohort Poll
+                    Jan 24 Group Poll
                   </div>
                   <div className="text-xs text-[var(--text-muted)]">
                     <span className="font-mono-data tabular-nums">
                       {pollVotes.length} {pollVotes.length === 1 ? 'vote' : 'votes'}
                     </span>{' '}
-                    · USJ vs. Nara + Shinsekai vs. West Kyoto
+                    · Vote on where we should go on our free Sunday
                   </div>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] shrink-0">

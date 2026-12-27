@@ -20,6 +20,13 @@ const LOCATION_KEYS: KanjiLocationKey[] = [
   'kix',
 ];
 
+const SHORT_LABELS: Record<KanjiLocationKey, string> = {
+  dorm: 'Dormitory',
+  campus: 'Setsunan',
+  neyagawashi: 'Bus Stop #3',
+  kix: 'Airport (KIX)',
+};
+
 interface KanjiAddressModalProps {
   activeKey: KanjiLocationKey | null;
   onSelectKey: (key: KanjiLocationKey) => void;
@@ -78,10 +85,9 @@ export function KanjiAddressModal({
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="kanji-card-heading"
+          aria-labelledby="driver-card-heading"
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
         >
-          {/* Backdrop Scrim */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -91,7 +97,6 @@ export function KanjiAddressModal({
             className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
           />
 
-          {/* Modal Container */}
           <motion.div
             initial={
               prefersReducedMotion
@@ -107,17 +112,16 @@ export function KanjiAddressModal({
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             className="relative z-10 w-full max-w-2xl max-h-[92dvh] overflow-y-auto surface-modal p-5 sm:p-7 space-y-5"
           >
-            {/* Top Bar */}
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <h2
-                  id="kanji-card-heading"
+                  id="driver-card-heading"
                   className="text-base sm:text-lg font-semibold text-[var(--text-primary)]"
                 >
-                  Show to Station Staff or Taxi Driver
+                  Show to Driver or Staff
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Hold phone horizontally or turn up screen brightness for quick reading.
+                  Turn up your screen brightness and show this card to a taxi driver or station staff.
                 </p>
               </div>
               <button
@@ -130,14 +134,12 @@ export function KanjiAddressModal({
               </button>
             </div>
 
-            {/* Destination Switcher */}
             <div
               role="tablist"
-              aria-label="Select destination Kanji card"
+              aria-label="Select Japanese address"
               className="grid grid-cols-2 sm:grid-cols-4 gap-2"
             >
               {LOCATION_KEYS.map((key) => {
-                const loc = KEY_LOCATIONS[key];
                 const active = key === activeKey;
                 return (
                   <button
@@ -152,13 +154,12 @@ export function KanjiAddressModal({
                         : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-[var(--border-default)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                     }`}
                   >
-                    {loc.label}
+                    {SHORT_LABELS[key]}
                   </button>
                 );
               })}
             </div>
 
-            {/* High-Contrast Paper Address Card (always crisp white paper for outdoor readability) */}
             <div className="rounded-[14px] border border-black/15 bg-white text-[#141413] p-5 sm:p-7 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 pb-3">
                 <span className="font-jp text-base sm:text-lg font-semibold text-[#141413]">
@@ -187,7 +188,7 @@ export function KanjiAddressModal({
                   <span>{location.stationJp}</span>
                 </div>
                 <p className="text-xs sm:text-sm text-[#575752] pl-7">
-                  {location.stationNote}
+                  {location.stationNote.replace(/\s*\(KH05\)|\s*\(KH17\)/g, '')}
                 </p>
               </div>
 
@@ -205,9 +206,7 @@ export function KanjiAddressModal({
                   <div className="flex items-start gap-2">
                     <Phone className="w-4 h-4 shrink-0 mt-0.5 text-[#6a6a64]" />
                     <div>
-                      <div className="font-semibold text-[#141413]">
-                        Phone / Reception
-                      </div>
+                      <div className="font-semibold text-[#141413]">Phone</div>
                       <a
                         href={`tel:${location.phone.replace(/[^+\d]/g, '')}`}
                         className="font-mono-data font-medium text-[#141413] underline underline-offset-2"
@@ -227,7 +226,6 @@ export function KanjiAddressModal({
               )}
             </div>
 
-            {/* Bottom Actions */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
               <a
                 href={location.mapsUrl}
@@ -246,7 +244,7 @@ export function KanjiAddressModal({
                 {copied ? (
                   <>
                     <Check className="w-4 h-4" strokeWidth={2.2} />
-                    Copied Japanese Address
+                    Copied Address
                   </>
                 ) : (
                   <>

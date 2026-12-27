@@ -19,20 +19,20 @@ function getLimitStatus(grams: number, limitG: number): {
     return {
       pct: 100,
       urgent: true,
-      message: `Over limit by ${formatKg(grams - limitG)} — move items or wear bulky layers`,
+      message: `Over limit by ${formatKg(grams - limitG)} — move items or wear heavy layers`,
     };
   }
   if (pct >= 85) {
     return {
       pct,
       urgent: true,
-      message: `${formatKg(limitG - grams)} remaining — approaching airline ceiling`,
+      message: `${formatKg(limitG - grams)} left — getting close to the limit`,
     };
   }
   return {
     pct,
     urgent: false,
-    message: `${formatKg(limitG - grams)} headroom remaining`,
+    message: `${formatKg(limitG - grams)} left`,
   };
 }
 
@@ -153,7 +153,7 @@ export function LuggageWeightCard({
                 />
               )}
               <span>
-                Essentials:{' '}
+                Must-haves:{' '}
                 <span className="font-mono-data text-[var(--text-secondary)]">
                   {essentialPacked}/{essentialItems.length}
                 </span>
@@ -167,10 +167,10 @@ export function LuggageWeightCard({
             <Shirt className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
             <div className="min-w-0">
               <p className="text-xs font-medium text-[var(--text-primary)]">
-                Worn on flight
+                Wearing on the plane
               </p>
               <p className="text-xs text-[var(--text-muted)]">
-                Coat & shoes kept off baggage allowance
+                Coat & shoes won’t count toward bag weight
               </p>
             </div>
           </div>
@@ -180,16 +180,16 @@ export function LuggageWeightCard({
         </div>
       </section>
 
-      {/* Right Card: Live Luggage Weight Estimator */}
+      {/* Right Card: Live Bag Weight Check */}
       <section
-        aria-label="Live Luggage Weight Estimator"
+        aria-label="Bag Weight Check"
         aria-live="polite"
         className="lg:col-span-7 surface-card p-6 sm:p-7 flex flex-col justify-between gap-5 min-w-0"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-              Luggage Weight
+              Bag Weight Check
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
               20.0 kg Check-In · 7.0 kg Carry-On limits

@@ -236,9 +236,9 @@ function normalizeCohortTag(raw: string): CohortTag {
 }
 
 const DEFAULT_PROFILE: ProfileState = {
-  displayName: 'CIT-U Delegate',
+  displayName: 'CIT-U Student',
   university: 'CIT-U',
-  avatarColor: '#176B4B',
+  avatarColor: '#141413',
   arrivalFlight: '',
   arrivalTime: '15:30',
   departureFlight: '',
@@ -266,9 +266,9 @@ const STARTER_COHORT_MESSAGES: CohortMessageItem[] = [
   {
     id: 'starter-flights',
     authorId: null,
-    authorName: 'CIT-U Trip Board',
+    authorName: 'Trip Notice',
     tag: 'Flights',
-    body: 'Drop your CEB → KIX arrival time here once booked so students landing near the same window can grab ICOCA and ride JR Kansai Airport Rapid (Cars 1–4) to Noe together.',
+    body: 'Post your CEB → KIX arrival time here once booked so classmates landing around the same time can ride the airport train to Noe together.',
     flightInfo: 'Jan 17 · CEB → KIX',
     createdAt: '2026-12-28T00:00:00Z',
     isLocalOnly: true,
@@ -276,9 +276,9 @@ const STARTER_COHORT_MESSAGES: CohortMessageItem[] = [
   {
     id: 'starter-poll',
     authorId: null,
-    authorName: 'CIT-U Trip Board',
+    authorName: 'Trip Notice',
     tag: 'Meetup',
-    body: 'Reminder: Cast your vote in the Sunday Jan 24 Free Day Poll inside the Itinerary tab (USJ vs. Nara + Shinsekai vs. West Kyoto). If USJ wins, book Studio Passes early!',
+    body: 'Vote in the Jan 24 Group Poll inside the Schedule tab (USJ, Nara + Shinsekai, or West Kyoto). If USJ wins, book passes early.',
     flightInfo: 'Sun Jan 24 Free Day',
     createdAt: '2026-12-28T00:05:00Z',
     isLocalOnly: true,
@@ -288,6 +288,7 @@ const STARTER_COHORT_MESSAGES: CohortMessageItem[] = [
 interface TripStoreValue {
   // Auth & Cloud Sync
   user: User | null;
+  authLoading: boolean;
   profile: ProfileState;
   syncStatus: SyncStatus;
   isCloudEnabled: boolean;
@@ -300,7 +301,8 @@ interface TripStoreValue {
   signUpWithPassword: (
     email: string,
     password: string,
-    displayName: string
+    displayName: string,
+    inviteCode?: string
   ) => Promise<{ error: string | null; needsConfirmation?: boolean }>;
   signInWithMagicLink: (email: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -368,6 +370,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -555,6 +558,20 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     if (!isSupabaseConfigured || !supabase) return;
     setSyncStatus('syncing');
     try {
+      // Ensure server-side group membership row exists for @cit.edu or invite-code users
+      try {
+        const pendingCode = window.localStorage.getItem('kansai27_pending_group_code') ?? '';
+        const metaCode =
+          typeof signedInUser.user_metadata?.invite_code === 'string'
+            ? signedInUser.user_metadata.invite_code
+            : '';
+        const joinCode = (pendingCode || metaCode).trim().toUpperCase();
+        await supabase.rpc('w27_join_group', { p_code: joinCode });
+        if (pendingCode) window.localStorage.removeItem('kansai27_pending_group_code');
+      } catch {
+        // Non-fatal if already a member or code not supplied
+      }
+
       const [profileRes, checkRes, packRes, expRes, noteRes] = await Promise.all([
         supabase.from('w27_profiles').select('*').eq('id', signedInUser.id).maybeSingle(),
         supabase.from('w27_checklist_items').select('*').eq('user_id', signedInUser.id),
@@ -578,9 +595,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       if (!profileRes.error && profileRes.data) {
         const p = profileRes.data;
         setProfile({
-          displayName: p.display_name || signedInUser.email?.split('@')[0] || 'CIT-U Delegate',
+          displayName: p.display_name || signedInUser.email?.split('@')[0] || 'CIT-U Student',
           university: p.university || 'CIT-U',
-          avatarColor: p.avatar_color || '#176B4B',
+          avatarColor: p.avatar_color || '#141413',
           arrivalFlight: p.arrival_flight ?? '',
           arrivalTime: p.arrival_time ?? '15:30',
           departureFlight: p.departure_flight ?? '',
@@ -689,9 +706,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Init auth + Realtime channel
+  // Init auth session listener
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
       setSyncStatus('local');
       return;
     }
@@ -699,16 +717,23 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     const client = supabase;
     let mounted = true;
 
-    client.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      const sessionUser = data.session?.user ?? null;
-      setUser(sessionUser);
-      if (sessionUser) {
-        void syncUserCloudData(sessionUser);
-      } else {
-        setSyncStatus('local');
-      }
-    });
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        const sessionUser = data.session?.user ?? null;
+        setUser(sessionUser);
+        setAuthLoading(false);
+        if (sessionUser) {
+          void syncUserCloudData(sessionUser);
+        } else {
+          setSyncStatus('local');
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAuthLoading(false);
+      });
 
     const {
       data: { subscription },
@@ -716,13 +741,27 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
       const nextUser = session?.user ?? null;
       setUser(nextUser);
+      setAuthLoading(false);
       if (nextUser) {
         setAuthNotice(null);
         void syncUserCloudData(nextUser);
       } else {
+        setCloudCohortMessages([]);
+        setPollVotes([]);
         setSyncStatus('local');
       }
     });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [syncUserCloudData]);
+
+  // Fetch group poll votes & board messages + subscribe to Realtime ONLY when signed in
+  useEffect(() => {
+    if (!user || !isSupabaseConfigured || !supabase) return;
+    const client = supabase;
 
     void fetchPublicCohortData();
 
@@ -745,11 +784,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       .subscribe();
 
     return () => {
-      mounted = false;
-      subscription.unsubscribe();
       void client.removeChannel(channel);
     };
-  }, [fetchPublicCohortData, syncUserCloudData]);
+  }, [fetchPublicCohortData, user]);
 
   // Auth methods
   const signInWithPassword = useCallback(async (email: string, password: string) => {
@@ -759,20 +796,47 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signUpWithPassword = useCallback(
-    async (email: string, password: string, displayName: string) => {
-      if (!supabase) return { error: 'Cloud sync is not configured in this environment.' };
+    async (email: string, password: string, displayName: string, inviteCode?: string) => {
+      if (!supabase) return { error: 'Sign-in is not configured in this environment.' };
+      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedCode = (inviteCode ?? '').trim().toUpperCase();
+      const isCitu = normalizedEmail.endsWith('@cit.edu');
+
+      if (!isCitu && normalizedCode !== 'WINTER2027') {
+        return {
+          error:
+            'Please enter the valid trip group code (ask your trip organizer) or use your @cit.edu email.',
+        };
+      }
+
       const { data, error } = await supabase.auth.signUp({
-        email,
+        email: normalizedEmail,
         password,
         options: {
           emailRedirectTo: window.location.origin,
           data: {
-            display_name: displayName.trim() || email.split('@')[0],
+            display_name: displayName.trim() || normalizedEmail.split('@')[0],
             university: 'CIT-U',
+            invite_code: normalizedCode || (isCitu ? 'WINTER2027' : undefined),
           },
         },
       });
       if (error) return { error: error.message };
+      if (normalizedCode) {
+        try {
+          window.localStorage.setItem('kansai27_pending_group_code', normalizedCode);
+        } catch {
+          // ignore
+        }
+      }
+      if (data.session) {
+        try {
+          await supabase.rpc('w27_join_group', { p_code: normalizedCode || '' });
+          window.localStorage.removeItem('kansai27_pending_group_code');
+        } catch {
+          // Handled again inside syncUserCloudData
+        }
+      }
       if (displayName.trim()) {
         setProfile((prev) => ({ ...prev, displayName: displayName.trim() }));
       }
@@ -798,6 +862,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       await supabase.auth.signOut();
     }
     setUser(null);
+    setAuthModalOpen(false);
+    setCloudCohortMessages([]);
+    setPollVotes([]);
     setSyncStatus('local');
   }, []);
 
@@ -1208,7 +1275,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       input: NewCohortMessageInput
     ): Promise<{ mode: 'cloud' | 'local'; error?: string }> => {
       const body = input.body.trim();
-      const authorName = (input.authorName.trim() || profile.displayName || 'CIT-U Delegate').slice(
+      const authorName = (input.authorName.trim() || profile.displayName || 'CIT-U Student').slice(
         0,
         48
       );
@@ -1284,6 +1351,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<TripStoreValue>(
     () => ({
       user,
+      authLoading,
       profile,
       syncStatus,
       isCloudEnabled: isSupabaseConfigured,
@@ -1336,6 +1404,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       addDayNote,
       addExpense,
       addPackingItem,
+      authLoading,
       authModalOpen,
       authNotice,
       castPollVote,

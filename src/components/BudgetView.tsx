@@ -23,6 +23,7 @@ import {
 } from './budget/CurrencyConverterCard';
 import {
   BUDGET_CATEGORIES,
+  BUDGET_CATEGORY_LABELS,
   BudgetBreakdownSection,
   getEffectiveItemAmounts,
   type BaselineOverride,
@@ -83,9 +84,7 @@ export function BudgetView() {
     setIncludeUsj,
     addExpense,
     deleteExpense,
-    user,
     syncStatus,
-    openAuthModal,
   } = useTripStore();
 
   const prefersReduced = useReducedMotion();
@@ -246,32 +245,20 @@ export function BudgetView() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)] tracking-tight">
-            Budget & Expenses
+            Budget & Spending
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Convert Yen prices, log daily spend, and track your 13-day Kansai budget.
+            Convert Yen prices, track what you spend, and compare against expected trip costs.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!user) openAuthModal();
-          }}
-          className="btn-ghost !text-xs"
-        >
-          <Cloud className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
-          <span>
-            {user
-              ? syncStatus === 'syncing'
-                ? 'Syncing…'
-                : 'Cloud synced'
-              : 'Saved locally · Sign in to sync'}
-          </span>
-        </button>
+        <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+          <Cloud className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+          <span>{syncStatus === 'syncing' ? 'Syncing…' : 'Synced'}</span>
+        </span>
       </div>
 
-      {/* Hero Bento: Converter (7) + Calm Spend Summary (5) */}
+      {/* Hero Bento: Converter (7) + Calm Budget Summary (5) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7">
           <CurrencyConverterCard
@@ -282,25 +269,25 @@ export function BudgetView() {
         </div>
 
         <section
-          aria-label="Trip Budget Summary and Daily Burn Rate"
+          aria-label="Budget Summary"
           className="lg:col-span-5 surface-card p-6 sm:p-7 flex flex-col justify-between gap-6 min-w-0"
         >
           <div className="space-y-5">
             <div>
               <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                Spend Summary
+                Budget Summary
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
                 {includeUsj
                   ? 'Includes optional USJ Sunday'
-                  : 'Core program + 13-day Kansai pocket budget'}
+                  : 'Program fees and 13-day trip estimate'}
               </p>
             </div>
 
             <div className="space-y-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  Projected Total
+                  Estimated Total
                 </span>
                 <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
                   {formatJpy(plannedTotals.jpy)}
@@ -314,7 +301,7 @@ export function BudgetView() {
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between text-xs tabular-nums">
                   <span className="text-[var(--text-secondary)]">
-                    Logged{' '}
+                    Spent so far{' '}
                     <strong className="font-mono-data text-[var(--text-primary)]">
                       {formatPhp(actualTotals.totalPhp)}
                     </strong>{' '}
@@ -344,7 +331,7 @@ export function BudgetView() {
             <div className="grid grid-cols-2 gap-4 border-t border-[var(--border-subtle)] pt-4">
               <div className="min-w-0">
                 <span className="text-xs text-[var(--text-muted)] block">
-                  Daily Burn Rate
+                  Daily average
                 </span>
                 <p className="text-lg font-semibold font-mono-data tabular-nums text-[var(--text-primary)] mt-0.5">
                   {actualTotals.activeDays > 0
@@ -360,7 +347,7 @@ export function BudgetView() {
 
               <div className="min-w-0">
                 <span className="text-xs text-[var(--text-muted)] block">
-                  {remainingPhp >= 0 ? 'Remaining' : 'Over Planned'}
+                  {remainingPhp >= 0 ? 'Left in budget' : 'Over estimate'}
                 </span>
                 <p
                   className="text-lg font-semibold font-mono-data tabular-nums mt-0.5"
@@ -374,34 +361,34 @@ export function BudgetView() {
                   {formatPhp(Math.abs(remainingPhp))}
                 </p>
                 <p className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
-                  Pocket est. {formatJpy(plannedTotals.onGroundJpy)}
+                  Pocket money est. {formatJpy(plannedTotals.onGroundJpy)}
                 </p>
               </div>
             </div>
           </div>
 
           <p className="text-xs text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-3.5 leading-relaxed">
-            Campus commute (~¥10,000 for 9–10 days) is paid separately from the ¥85,000 Flywire fee.
+            Daily train and bus fares to school (~¥10,000 for 9–10 days) are paid separately from the ¥85,000 program fee.
           </p>
         </section>
       </div>
 
-      {/* Live Expense Logger CRUD */}
+      {/* Expense List & Add Form */}
       <section
-        aria-label="Live Expense Logger"
+        aria-label="Your Expenses"
         className="surface-card p-6 sm:p-7 space-y-5 min-w-0"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-              Expense Log
+              Your Expenses
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-              Record pre-departure fees or Osaka purchases in JPY or PHP.
+              Add trip fees or Osaka purchases in Yen or Pesos.
             </p>
           </div>
           <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
-            {expenses.length} {expenses.length === 1 ? 'entry' : 'entries'} ·{' '}
+            {expenses.length} {expenses.length === 1 ? 'item' : 'items'} ·{' '}
             {formatJpy(actualTotals.totalJpy)}
           </span>
         </div>
@@ -418,7 +405,7 @@ export function BudgetView() {
                 htmlFor="expense-title"
                 className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
               >
-                Item or Merchant
+                What did you buy?
               </label>
               <input
                 ref={titleInputRef}
@@ -520,7 +507,7 @@ export function BudgetView() {
               >
                 {BUDGET_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {BUDGET_CATEGORY_LABELS[cat]}
                   </option>
                 ))}
               </select>
@@ -528,7 +515,7 @@ export function BudgetView() {
 
             <div className="md:col-span-8">
               <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                Payment Method
+                Paid with
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {PAYMENT_METHODS.map((method) => {
@@ -585,7 +572,7 @@ export function BudgetView() {
                 {justLogged ? (
                   <>
                     <Check className="w-4 h-4" strokeWidth={2.2} />
-                    <span>Logged</span>
+                    <span>Added</span>
                   </>
                 ) : (
                   <>
@@ -640,7 +627,7 @@ export function BudgetView() {
                       }
                 }
               >
-                <span>{cat}</span>
+                <span>{cat === 'All' ? 'All' : BUDGET_CATEGORY_LABELS[cat]}</span>
                 <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
                   {count}
                 </span>
@@ -654,13 +641,15 @@ export function BudgetView() {
           <div className="border-t border-[var(--border-subtle)] pt-6 pb-2 text-center space-y-3">
             <p className="text-sm font-medium text-[var(--text-primary)]">
               {expenses.length === 0
-                ? 'No expenses logged yet'
-                : `No entries under ${filterCategory}`}
+                ? 'No expenses added yet'
+                : `No expenses under ${
+                    filterCategory === 'All' ? 'All' : BUDGET_CATEGORY_LABELS[filterCategory]
+                  }`}
             </p>
             <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
               {expenses.length === 0
-                ? 'Log a purchase above or start with a common Osaka expense.'
-                : 'Select All categories or record an entry above.'}
+                ? 'Add a purchase above or tap a common Osaka item below.'
+                : 'Select All categories or add an expense above.'}
             </p>
             {expenses.length === 0 && (
               <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -710,7 +699,7 @@ export function BudgetView() {
                         {exp.title}
                       </p>
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        {exp.category} · {exp.paymentMethod} ·{' '}
+                        {BUDGET_CATEGORY_LABELS[exp.category]} · {exp.paymentMethod} ·{' '}
                         <span className="font-mono-data tabular-nums">{exp.spentDate}</span>
                       </p>
                       {exp.notes && (
@@ -775,10 +764,10 @@ export function BudgetView() {
             />
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
-                Cash, 7-Bank ATM & ICOCA Guide
+                Cash, 7-Eleven ATMs & ICOCA Tips
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Starter ¥15k–¥20k cash · 7-Eleven ATMs (GCash/GoTyme/Maya/Wise) · ~¥22,800 ICOCA load
+                Bring ¥15k–¥20k cash · Use 7-Bank ATMs (GCash/GoTyme/Maya/Wise) · Load ~¥22,800 on ICOCA
               </p>
             </div>
           </div>
