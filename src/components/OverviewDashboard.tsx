@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -12,6 +12,7 @@ import {
   Luggage,
   PlaneLanding,
   PlaneTakeoff,
+  RotateCcw,
   TrainFront,
   Wallet,
   X,
@@ -22,7 +23,7 @@ import {
   type AppTab,
   type ToolkitSubTab,
 } from '../data/tripData';
-import { useTripStore } from '../lib/store';
+import { useTripStore, type ChecklistStateItem } from '../lib/store';
 
 interface OverviewDashboardProps {
   onNavigateTab: (tab: AppTab, subTab?: ToolkitSubTab) => void;
@@ -35,6 +36,53 @@ interface CountdownParts {
   seconds: number;
   phase: 'upcoming' | 'active' | 'completed';
   activeDay: number;
+}
+
+const URGENCY_RANK: Record<ChecklistStateItem['urgency'], number> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  standard: 3,
+};
+
+function sortByUrgency(items: ChecklistStateItem[]): ChecklistStateItem[] {
+  return [...items].sort((a, b) => {
+    const uDiff = URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency];
+    if (uDiff !== 0) return uDiff;
+    return a.dueDateIso.localeCompare(b.dueDateIso);
+  });
+}
+
+function getHeroCtaMeta(
+  item: ChecklistStateItem
+): { label: string; kind: 'flywire' | 'external' | 'flight' | 'packing' | 'mark' } {
+  if (item.opensFlywire) {
+    return { label: 'Flywire ¥85,000 Guide', kind: 'flywire' };
+  }
+  if (item.itemKey === 'flight_itinerary') {
+    return { label: 'Add Flight Details', kind: 'flight' };
+  }
+  if (item.itemKey === 'final_pack') {
+    return { label: 'Open Packing List', kind: 'packing' };
+  }
+  if (item.actionUrl) {
+    return { label: item.actionLabel ?? 'Open Link', kind: 'external' };
+  }
+  return { label: `Mark "${shortTaskName(item.title)}" Done`, kind: 'mark' };
+}
+
+function shortTaskName(title: string): string {
+  const map: Record<string, string> = {
+    'Install LINE & Add Naoki Ito': 'Install LINE',
+    'Prepare ₱5,700 Visa Application Fee': 'Visa Fee',
+    'Book CEB ⇄ KIX Flights & Travel Insurance': 'Flights & Insurance',
+    'Complete Japanese Proficiency Pre-Survey': 'Pre-Survey',
+    'Pay Program Fee (¥85,000 via Flywire)': 'Flywire ¥85,000',
+    'Submit Flight Itinerary to Ms. Jessa & Setsunan': 'Flight Details',
+    'Visit Japan Web, PH eTravel & 15-Day Japan eSIM': 'Digital Entry & eSIM',
+    'Final Pack & Luggage Weigh-In': 'Final Pack',
+  };
+  return map[title] ?? (title.length > 26 ? `${title.slice(0, 25)}…` : title);
 }
 
 function getCountdownParts(nowMs: number): CountdownParts {
@@ -80,16 +128,32 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     updateProfile,
   } = useTripStore();
 
+  const shouldReduceMotion = useReducedMotion();
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [showAllChecklist, setShowAllChecklist] = useState(false);
+  const [showAllOpen, setShowAllOpen] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(false);
+  const [justCompletedKeys, setJustCompletedKeys] = useState<string[]>([]);
+  const [undoToast, setUndoToast] = useState<{ itemKey: string; label: string } | null>(null);
   const [flightOpen, setFlightOpen] = useState(false);
   const [flywireOpen, setFlywireOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [flywireStepsDone, setFlywireStepsDone] = useState<number[]>([]);
 
+  const settleTimersRef = useRef<Record<string, number>>({});
+  const toastTimerRef = useRef<number | null>(null);
+  const flightSectionRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      Object.values(settleTimersRef.current).forEach((t) => window.clearTimeout(t));
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -103,21 +167,100 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
   const countdown = useMemo(() => getCountdownParts(nowMs), [nowMs]);
 
-  const checklistStats = useMemo(() => {
-    const done = checklist.filter((i) => i.isDone).length;
-    const total = checklist.length;
-    const nextUrgent = checklist.find((i) => !i.isDone) ?? null;
-    return { done, total, pct: total ? Math.round((done / total) * 100) : 0, nextUrgent };
-  }, [checklist]);
+  const handleTaskToggle = useCallback(
+    (item: ChecklistStateItem) => {
+      const willComplete = !item.isDone;
+      toggleChecklistItem(item.itemKey);
 
-  const visibleChecklist = useMemo(() => {
-    if (showAllChecklist) return checklist;
-    const ordered = [
-      ...checklist.filter((i) => !i.isDone),
-      ...checklist.filter((i) => i.isDone),
-    ];
-    return ordered.slice(0, 4);
-  }, [checklist, showAllChecklist]);
+      if (willComplete) {
+        const settleMs = shouldReduceMotion ? 120 : 520;
+        setJustCompletedKeys((prev) =>
+          prev.includes(item.itemKey) ? prev : [...prev, item.itemKey]
+        );
+        if (settleTimersRef.current[item.itemKey]) {
+          window.clearTimeout(settleTimersRef.current[item.itemKey]);
+        }
+        settleTimersRef.current[item.itemKey] = window.setTimeout(() => {
+          setJustCompletedKeys((prev) => prev.filter((k) => k !== item.itemKey));
+          delete settleTimersRef.current[item.itemKey];
+        }, settleMs);
+
+        setUndoToast({ itemKey: item.itemKey, label: shortTaskName(item.title) });
+        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = window.setTimeout(() => {
+          setUndoToast(null);
+          toastTimerRef.current = null;
+        }, 4200);
+      } else {
+        // Unchecking clears any pending settle timer & matching undo toast
+        if (settleTimersRef.current[item.itemKey]) {
+          window.clearTimeout(settleTimersRef.current[item.itemKey]);
+          delete settleTimersRef.current[item.itemKey];
+        }
+        setJustCompletedKeys((prev) => prev.filter((k) => k !== item.itemKey));
+        setUndoToast((prev) => (prev?.itemKey === item.itemKey ? null : prev));
+      }
+    },
+    [shouldReduceMotion, toggleChecklistItem]
+  );
+
+  const handleUndoToast = useCallback(() => {
+    if (!undoToast) return;
+    const target = checklist.find((c) => c.itemKey === undoToast.itemKey);
+    if (target && target.isDone) {
+      handleTaskToggle(target);
+    }
+    setUndoToast(null);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, [checklist, handleTaskToggle, undoToast]);
+
+  const checklistModel = useMemo(() => {
+    const total = checklist.length;
+    const allOpen = sortByUrgency(checklist.filter((i) => !i.isDone));
+    const allDone = checklist.filter((i) => i.isDone);
+    const doneCount = allDone.length;
+    const pct = total ? Math.round((doneCount / total) * 100) : 0;
+
+    // Active list includes open tasks PLUS items currently in their ~520ms settling cross-off window
+    const settlingSet = new Set(justCompletedKeys);
+    const activeRail = sortByUrgency(
+      checklist.filter((i) => !i.isDone || settlingSet.has(i.itemKey))
+    );
+    const settledDone = checklist.filter((i) => i.isDone && !settlingSet.has(i.itemKey));
+
+    const nextUrgent = allOpen[0] ?? null;
+    const flywireItem = checklist.find((i) => i.itemKey === 'flywire_fee') ?? null;
+
+    return {
+      total,
+      doneCount,
+      pct,
+      allOpen,
+      activeRail,
+      settledDone,
+      nextUrgent,
+      flywireItem,
+      allComplete: allOpen.length === 0,
+    };
+  }, [checklist, justCompletedKeys]);
+
+  const visibleActiveTasks = useMemo(() => {
+    if (showAllOpen) return checklistModel.activeRail;
+    return checklistModel.activeRail.slice(0, 4);
+  }, [checklistModel.activeRail, showAllOpen]);
+
+  const hiddenOpenCount = Math.max(0, checklistModel.activeRail.length - visibleActiveTasks.length);
+
+  const heroCta = useMemo(() => {
+    if (!checklistModel.nextUrgent) return null;
+    return {
+      item: checklistModel.nextUrgent,
+      ...getHeroCtaMeta(checklistModel.nextUrgent),
+    };
+  }, [checklistModel.nextUrgent]);
 
   const packingStats = useMemo(() => {
     const packed = packingItems.filter((i) => i.isPacked).length;
@@ -178,9 +321,21 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     );
   };
 
+  const openFlightConfigurator = () => {
+    setFlightOpen(true);
+    window.setTimeout(() => {
+      flightSectionRef.current?.scrollIntoView({
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+        block: 'center',
+      });
+    }, 60);
+  };
+
+  const flywireIsDone = Boolean(checklistModel.flywireItem?.isDone);
+
   return (
     <div className="space-y-8">
-      {/* Row 1: Calm Spacious Hero + Up Next */}
+      {/* Row 1: Calm Spacious Hero + Dynamic Up Next */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-7">
           <div className="space-y-2.5">
@@ -228,91 +383,195 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             )}
           </div>
 
+          {/* Dynamic Primary CTA (tracks #1 urgent open task) + Always-Reachable Flywire / Schedule link */}
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => setFlywireOpen(true)} className="btn-primary">
-              <CreditCard className="w-4 h-4" />
-              Flywire ¥85,000 Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('itinerary')}
-              className="btn-ghost"
-            >
-              View schedule
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {heroCta ? (
+              heroCta.kind === 'flywire' ? (
+                <button type="button" onClick={() => setFlywireOpen(true)} className="btn-primary">
+                  <CreditCard className="w-4 h-4" />
+                  {heroCta.label}
+                </button>
+              ) : heroCta.kind === 'external' && heroCta.item.actionUrl ? (
+                <a
+                  href={heroCta.item.actionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary"
+                >
+                  {heroCta.label}
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              ) : heroCta.kind === 'flight' ? (
+                <button type="button" onClick={openFlightConfigurator} className="btn-primary">
+                  <PlaneLanding className="w-4 h-4" />
+                  {heroCta.label}
+                </button>
+              ) : heroCta.kind === 'packing' ? (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('packing')}
+                  className="btn-primary"
+                >
+                  <Luggage className="w-4 h-4" />
+                  {heroCta.label}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleTaskToggle(heroCta.item)}
+                  className="btn-primary"
+                >
+                  <Check className="w-4 h-4" />
+                  {heroCta.label}
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('itinerary')}
+                className="btn-primary"
+              >
+                View 13-Day Schedule
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+
+            {heroCta?.kind !== 'flywire' && (
+              <button
+                type="button"
+                onClick={() => setFlywireOpen(true)}
+                className="btn-ghost text-xs sm:text-sm"
+              >
+                {flywireIsDone ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
+                    Flywire paid · View guide
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-4 h-4 text-[var(--text-muted)]" />
+                    Flywire ¥85,000 guide
+                  </>
+                )}
+              </button>
+            )}
+
+            {heroCta?.kind === 'flywire' && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('itinerary')}
+                className="btn-ghost"
+              >
+                View schedule
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Up Next Card */}
+        {/* Dynamic Up Next Card (always spotlights #1 highest-urgency open task) */}
         <div className="lg:col-span-5 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">Up Next</h2>
-              {checklistStats.nextUrgent && (
+              {checklistModel.nextUrgent && (
                 <span
                   className={`text-xs font-medium ${
-                    checklistStats.nextUrgent.urgency === 'urgent'
+                    checklistModel.nextUrgent.urgency === 'urgent'
                       ? 'text-[var(--accent-urgent)]'
                       : 'text-[var(--text-muted)]'
                   }`}
                 >
-                  {checklistStats.nextUrgent.dueLabel}
+                  {checklistModel.nextUrgent.dueLabel}
                 </span>
               )}
             </div>
 
-            {checklistStats.nextUrgent ? (
-              <div className="space-y-3">
-                <div className="text-lg font-semibold text-[var(--text-primary)] leading-snug">
-                  {checklistStats.nextUrgent.title}
-                </div>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                  {checklistStats.nextUrgent.summary}
-                </p>
+            <AnimatePresence mode="wait" initial={false}>
+              {checklistModel.nextUrgent ? (
+                <motion.div
+                  key={checklistModel.nextUrgent.itemKey}
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-3"
+                >
+                  <div className="text-lg font-semibold text-[var(--text-primary)] leading-snug">
+                    {checklistModel.nextUrgent.title}
+                  </div>
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    {checklistModel.nextUrgent.summary}
+                  </p>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  {checklistStats.nextUrgent.opensFlywire ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
+                    {checklistModel.nextUrgent.opensFlywire ? (
+                      <button
+                        type="button"
+                        onClick={() => setFlywireOpen(true)}
+                        className="btn-secondary"
+                      >
+                        Open payment steps
+                      </button>
+                    ) : checklistModel.nextUrgent.actionUrl ? (
+                      <a
+                        href={checklistModel.nextUrgent.actionUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-secondary"
+                      >
+                        {checklistModel.nextUrgent.actionLabel ?? 'Open link'}
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                      </a>
+                    ) : checklistModel.nextUrgent.itemKey === 'flight_itinerary' ? (
+                      <button
+                        type="button"
+                        onClick={openFlightConfigurator}
+                        className="btn-secondary"
+                      >
+                        Add flight times
+                      </button>
+                    ) : null}
+
                     <button
                       type="button"
-                      onClick={() => setFlywireOpen(true)}
-                      className="btn-secondary"
+                      onClick={() => handleTaskToggle(checklistModel.nextUrgent!)}
+                      className="btn-ghost"
                     >
-                      Open payment steps
+                      <Check className="w-4 h-4" />
+                      Mark done
                     </button>
-                  ) : checklistStats.nextUrgent.actionUrl ? (
-                    <a
-                      href={checklistStats.nextUrgent.actionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="all-set"
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="space-y-3 pt-1"
+                >
+                  <div className="flex items-center gap-2 text-lg font-semibold text-[var(--text-primary)]">
+                    <Check className="w-5 h-5 text-[var(--accent-done)]" />
+                    All set for Osaka
+                  </div>
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                    All {checklistModel.total} pre-departure tasks are complete. Review your 13-day
+                    schedule or check Osaka train directions anytime.
+                  </p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('itinerary')}
                       className="btn-secondary"
                     >
-                      {checklistStats.nextUrgent.actionLabel ?? 'Open link'}
-                      <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    </a>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => toggleChecklistItem(checklistStats.nextUrgent!.itemKey)}
-                    className="btn-ghost"
-                  >
-                    <Check className="w-4 h-4" />
-                    Mark done
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5 pt-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-                  <Check className="w-4 h-4 text-[var(--accent-done)]" />
-                  All 8 tasks completed
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  You are all set to fly to Kansai International Airport on Jan 17, 2027.
-                </p>
-              </div>
-            )}
+                      View schedule
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="pt-4 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
@@ -328,7 +587,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         </div>
       </section>
 
-      {/* Row 2: Before You Fly Checklist (Top 4 by Default + Show All 8) */}
+      {/* Row 2: Before You Fly — Smart Urgency List + Settling Cross-Off + Collapsible Completed */}
       <section className="surface-card p-6 sm:p-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
@@ -336,124 +595,223 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               Before You Fly
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              Updated due dates include Jan 9 for the Flywire fee and Jan 12 for flight details.
+              Sorted by urgency — completed items cross off and move to Completed so what matters
+              next rises to the top.
             </p>
           </div>
           <span className="font-mono-data text-xs text-[var(--text-muted)]">
-            {checklistStats.done} / {checklistStats.total} done
+            {checklistModel.doneCount} / {checklistModel.total} done
           </span>
         </div>
 
+        {/* Clean thin monochrome progress bar */}
         <div className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden mb-5">
           <motion.div
             className="h-full bg-[var(--text-primary)]"
             initial={false}
-            animate={{ width: `${checklistStats.pct}%` }}
+            animate={{ width: `${checklistModel.pct}%` }}
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
           />
         </div>
 
-        <ul className="divide-y divide-[var(--border-subtle)]">
-          {visibleChecklist.map((item) => (
-            <li key={item.itemKey} className="py-3.5 first:pt-0 last:pb-0">
-              <div className="flex items-start gap-3">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={item.isDone}
-                  aria-label={`Mark "${item.title}" as ${item.isDone ? 'not done' : 'done'}`}
-                  onClick={() => toggleChecklistItem(item.itemKey)}
-                  className="min-w-[44px] min-h-[44px] -ml-2.5 -my-1.5 inline-flex items-center justify-center rounded-[8px] shrink-0 cursor-pointer group"
-                >
-                  <span
-                    className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
-                      item.isDone
-                        ? 'bg-[var(--ink-solid-bg)] border-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]'
-                        : 'border-[var(--border-strong)] bg-transparent group-hover:border-[var(--text-primary)]'
-                    }`}
+        {/* Active Open Tasks (plus items currently settling after check-off) */}
+        {visibleActiveTasks.length > 0 ? (
+          <ul className="divide-y divide-[var(--border-subtle)]">
+            <AnimatePresence initial={false}>
+              {visibleActiveTasks.map((item, idx) => {
+                const isSettlingDone = item.isDone;
+                const isTopPriority = idx === 0 && !isSettlingDone;
+                return (
+                  <motion.li
+                    key={item.itemKey}
+                    layout={!shouldReduceMotion}
+                    initial={shouldReduceMotion ? false : { opacity: 0, y: -4 }}
+                    animate={{ opacity: isSettlingDone ? 0.55 : 1, y: 0 }}
+                    exit={shouldReduceMotion ? undefined : { opacity: 0, height: 0 }}
+                    transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                    className="py-3.5 first:pt-0 last:pb-0 overflow-hidden"
                   >
-                    {item.isDone && <Check className="w-3 h-3" strokeWidth={2.6} />}
-                  </span>
-                </button>
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={item.isDone}
+                        aria-label={`Mark "${item.title}" as ${item.isDone ? 'not done' : 'done'}`}
+                        onClick={() => handleTaskToggle(item)}
+                        className="min-w-[44px] min-h-[44px] -ml-2.5 -my-1.5 inline-flex items-center justify-center rounded-[8px] shrink-0 cursor-pointer group"
+                      >
+                        <span
+                          className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
+                            item.isDone
+                              ? 'bg-[var(--ink-solid-bg)] border-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]'
+                              : 'border-[var(--border-strong)] bg-transparent group-hover:border-[var(--text-primary)]'
+                          }`}
+                        >
+                          {item.isDone && <Check className="w-3 h-3" strokeWidth={2.6} />}
+                        </span>
+                      </button>
 
-                <div className="flex-1 min-w-0 pt-0.5">
-                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                    <span
-                      className={`text-sm font-medium transition-colors ${
-                        item.isDone
-                          ? 'line-through text-[var(--text-muted)]'
-                          : 'text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {item.title}
-                    </span>
-                    <span
-                      className={`text-xs ${
-                        item.isDone
-                          ? 'text-[var(--text-muted)]'
-                          : item.urgency === 'urgent'
-                            ? 'text-[var(--accent-urgent)] font-medium'
-                            : 'text-[var(--text-muted)]'
-                      }`}
-                    >
-                      {item.dueLabel}
-                      {item.isExtended ? ' · Extended' : ''}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    {item.summary}
-                  </p>
-                </div>
+                      <div className="flex-1 min-w-0 pt-0.5">
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                          <span
+                            className={`text-sm transition-colors ${
+                              item.isDone
+                                ? 'line-through text-[var(--text-muted)] font-normal'
+                                : isTopPriority
+                                  ? 'text-[var(--text-primary)] font-semibold'
+                                  : 'text-[var(--text-primary)] font-medium'
+                            }`}
+                          >
+                            {item.title}
+                          </span>
+                          <span
+                            className={`text-xs ${
+                              item.isDone
+                                ? 'text-[var(--text-muted)]'
+                                : item.urgency === 'urgent'
+                                  ? 'text-[var(--accent-urgent)] font-medium'
+                                  : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {item.dueLabel}
+                            {item.isExtended ? ' · Extended' : ''}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                          {item.summary}
+                        </p>
+                      </div>
 
-                {item.opensFlywire ? (
-                  <button
-                    type="button"
-                    onClick={() => setFlywireOpen(true)}
-                    className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
-                  >
-                    Guide
-                  </button>
-                ) : item.actionUrl ? (
-                  <a
-                    href={item.actionUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
-                  >
-                    {item.actionLabel}
-                    <ExternalLink className="w-3 h-3 text-[var(--text-muted)]" />
-                  </a>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+                      {item.opensFlywire ? (
+                        <button
+                          type="button"
+                          onClick={() => setFlywireOpen(true)}
+                          className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
+                        >
+                          Guide
+                        </button>
+                      ) : item.actionUrl ? (
+                        <a
+                          href={item.actionUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-ghost text-xs text-[var(--text-primary)] shrink-0"
+                        >
+                          {item.actionLabel}
+                          <ExternalLink className="w-3 h-3 text-[var(--text-muted)]" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </motion.li>
+                );
+              })}
+            </AnimatePresence>
+          </ul>
+        ) : (
+          <div className="py-4 flex items-center gap-2.5 text-sm text-[var(--text-primary)]">
+            <Check className="w-4 h-4 text-[var(--accent-done)] shrink-0" />
+            <span className="font-medium">
+              All {checklistModel.total} pre-departure tasks complete.
+            </span>
+          </div>
+        )}
 
-        {checklist.length > 4 && (
-          <div className="pt-4 mt-4 border-t border-[var(--border-subtle)] flex items-center justify-between">
+        {/* Show all remaining toggle (only when > 4 active open tasks exist) */}
+        {checklistModel.activeRail.length > 4 && (
+          <div className="pt-3.5 mt-3.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
             <button
               type="button"
-              onClick={() => setShowAllChecklist((v) => !v)}
+              onClick={() => setShowAllOpen((v) => !v)}
               className="btn-ghost -ml-3 text-xs text-[var(--text-primary)]"
             >
-              {showAllChecklist
-                ? 'Show fewer'
-                : `Show all ${checklist.length} items`}
+              {showAllOpen
+                ? 'Show top 4'
+                : `Show all ${checklistModel.activeRail.length} remaining`}
               <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${
-                  showAllChecklist ? 'rotate-180' : ''
+                className={`w-3.5 h-3.5 transition-transform ${showAllOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {hiddenOpenCount > 0 && (
+              <span className="text-xs text-[var(--text-muted)]">
+                +{hiddenOpenCount} more later
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible Completed (N) Drawer */}
+        {checklistModel.settledDone.length > 0 && (
+          <div className="mt-4 pt-3 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              onClick={() => setCompletedOpen((v) => !v)}
+              aria-expanded={completedOpen || checklistModel.allComplete}
+              className="w-full min-h-[44px] flex items-center justify-between text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
+                <span>Completed ({checklistModel.settledDone.length})</span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 transition-transform ${
+                  completedOpen || checklistModel.allComplete ? 'rotate-180' : ''
                 }`}
               />
             </button>
-            <span className="text-xs text-[var(--text-muted)]">
-              {checklistStats.total - checklistStats.done} left
-            </span>
+
+            <AnimatePresence initial={false}>
+              {(completedOpen || checklistModel.allComplete) && (
+                <motion.ul
+                  initial={shouldReduceMotion ? false : { height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={shouldReduceMotion ? undefined : { height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden divide-y divide-[var(--border-subtle)] mt-1"
+                >
+                  {checklistModel.settledDone.map((item) => (
+                    <li key={item.itemKey} className="py-2.5 first:pt-1 last:pb-0">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={true}
+                          aria-label={`Uncheck "${item.title}"`}
+                          onClick={() => handleTaskToggle(item)}
+                          className="min-w-[44px] min-h-[44px] -ml-2.5 -my-2 inline-flex items-center justify-center rounded-[8px] shrink-0 cursor-pointer"
+                        >
+                          <span className="w-[18px] h-[18px] rounded-[5px] bg-[var(--ink-solid-bg)] border border-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] flex items-center justify-center">
+                            <Check className="w-3 h-3" strokeWidth={2.6} />
+                          </span>
+                        </button>
+
+                        <div className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                          <span className="text-sm line-through text-[var(--text-muted)]">
+                            {item.title}
+                          </span>
+                          <span className="text-xs text-[var(--text-muted)]">{item.dueLabel}</span>
+                        </div>
+
+                        {item.opensFlywire && (
+                          <button
+                            type="button"
+                            onClick={() => setFlywireOpen(true)}
+                            className="btn-ghost text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] shrink-0"
+                          >
+                            View guide
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </motion.ul>
+              )}
+            </AnimatePresence>
           </div>
         )}
       </section>
 
       {/* Row 3: Collapsible Flight Times & Airport Transfer */}
-      <section className="surface-card overflow-hidden">
+      <section ref={flightSectionRef} className="surface-card overflow-hidden">
         <button
           type="button"
           onClick={() => setFlightOpen((v) => !v)}
@@ -708,6 +1066,32 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         </button>
       </section>
 
+      {/* Quiet Bottom-Right Undo Toast Pill (4s window after checking off a task) */}
+      <AnimatePresence>
+        {undoToast && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-3 pl-4 pr-2 py-1.5 rounded-[12px] bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]"
+            style={{ boxShadow: 'var(--shadow-floating)' }}
+          >
+            <span className="text-xs font-medium">Completed: {undoToast.label}</span>
+            <button
+              type="button"
+              onClick={handleUndoToast}
+              className="min-h-[44px] px-3 rounded-[8px] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Undo
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Slide-Over Flywire ¥85,000 Payment Guide */}
       <AnimatePresence>
         {flywireOpen && (
@@ -865,18 +1249,28 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               </div>
 
               <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const feeItem = checklist.find((c) => c.itemKey === 'flywire_fee');
-                    if (feeItem && !feeItem.isDone) toggleChecklistItem('flywire_fee');
-                    setFlywireOpen(false);
-                  }}
-                  className="btn-secondary"
-                >
-                  <Check className="w-4 h-4" />
-                  Mark fee paid
-                </button>
+                {checklistModel.flywireItem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTaskToggle(checklistModel.flywireItem!);
+                      if (!flywireIsDone) setFlywireOpen(false);
+                    }}
+                    className="btn-secondary"
+                  >
+                    {flywireIsDone ? (
+                      <>
+                        <RotateCcw className="w-4 h-4" />
+                        Marked as Paid (Undo)
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        Mark Flywire Paid (¥85,000)
+                      </>
+                    )}
+                  </button>
+                )}
                 <a
                   href={PROGRAM_INFO.flywire.url}
                   target="_blank"
