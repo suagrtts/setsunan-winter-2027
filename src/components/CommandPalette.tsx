@@ -607,7 +607,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 no-print"
+      className="fixed inset-0 z-[60] flex items-start justify-center pt-[8vh] sm:pt-[10vh] px-3 sm:px-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-label="Quick search and actions"

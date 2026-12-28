@@ -275,7 +275,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         : 'Osaka / Kansai';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">

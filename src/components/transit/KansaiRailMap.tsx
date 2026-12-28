@@ -336,7 +336,7 @@ export function KansaiRailMap({
   return (
     <section
       aria-labelledby="kansai-rail-map-heading"
-      className="surface-card p-5 sm:p-6 space-y-4"
+      className="surface-card p-4 sm:p-6 space-y-4 min-w-0"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>

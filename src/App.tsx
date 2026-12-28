@@ -156,36 +156,36 @@ export default function App() {
                   <div
                     role="tablist"
                     aria-label="Japanese Phrases and Group Board"
-                    className="inline-flex items-center p-1 rounded-[10px] bg-[var(--bg-subtle)]"
+                    className="inline-flex items-center p-1 rounded-[10px] bg-[var(--bg-subtle)] max-w-full w-full sm:w-auto"
                   >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={toolkitSubTab === 'toolkit'}
                       onClick={() => setToolkitSubTab('toolkit')}
-                      className={`min-h-[44px] px-4 rounded-[7px] text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                      className={`flex-1 sm:flex-initial min-h-[44px] px-3 sm:px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
                         toolkitSubTab === 'toolkit'
                           ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border border-[var(--border-default)]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <Languages className="w-4 h-4" strokeWidth={1.75} />
-                      Japanese Phrases
+                      <Languages className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">Japanese Phrases</span>
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={toolkitSubTab === 'cohort'}
                       onClick={() => setToolkitSubTab('cohort')}
-                      className={`min-h-[44px] px-4 rounded-[7px] text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer ${
+                      className={`flex-1 sm:flex-initial min-h-[44px] px-3 sm:px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
                         toolkitSubTab === 'cohort'
                           ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border border-[var(--border-default)]'
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      <Users className="w-4 h-4" strokeWidth={1.75} />
-                      Group Board
-                      <span className="font-mono-data text-xs text-[var(--text-muted)]">
+                      <Users className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span className="truncate">Group Board</span>
+                      <span className="font-mono-data text-xs text-[var(--text-muted)] shrink-0">
                         {cohortMessages.length}
                       </span>
                     </button>

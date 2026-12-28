@@ -589,14 +589,14 @@ export function FlashcardDeck({
       {/* Study Direction + Shuffle / Reset Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div
-          className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
+          className="grid grid-cols-2 sm:flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 w-full sm:w-auto max-w-full"
           role="group"
           aria-label="Practice card language direction"
         >
           {(
             [
-              { key: 'en-to-jp', label: 'English → Japanese' },
-              { key: 'jp-to-en', label: 'Japanese → English' },
+              { key: 'en-to-jp', label: 'EN → JP', fullLabel: 'English → Japanese' },
+              { key: 'jp-to-en', label: 'JP → EN', fullLabel: 'Japanese → English' },
             ] as const
           ).map((opt) => {
             const active = direction === opt.key;
@@ -610,7 +610,7 @@ export function FlashcardDeck({
                   setShowHint(false);
                 }}
                 aria-pressed={active}
-                className="min-h-[44px] px-3 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                className="min-h-[44px] px-2.5 sm:px-3 rounded-[8px] text-xs font-medium transition-colors cursor-pointer text-center"
                 style={
                   active
                     ? {
@@ -620,7 +620,8 @@ export function FlashcardDeck({
                     : { color: 'var(--text-muted)' }
                 }
               >
-                {opt.label}
+                <span className="sm:hidden">{opt.label}</span>
+                <span className="hidden sm:inline">{opt.fullLabel}</span>
               </button>
             );
           })}

@@ -284,40 +284,40 @@ export function LuggageWeightCard({
             </div>
           </div>
 
-          {/* Going (CEB → KIX) | Returning (KIX → CEB) Flight Mode Toggle */}
-          <div
-            className="grid grid-cols-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
-            role="group"
-            aria-label="Flight direction for weight check"
-          >
-            {(
-              [
-                { key: 'going', label: 'Going (CEB → KIX)' },
-                { key: 'returning', label: 'Returning (KIX → CEB)' },
-              ] as const
-            ).map((opt) => {
-              const active = flightDirection === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => onChangeFlightDirection(opt.key)}
-                  aria-pressed={active}
-                  className="min-h-[44px] px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer text-center"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--bg-surface)',
-                          color: 'var(--text-primary)',
-                        }
-                      : { color: 'var(--text-muted)' }
-                  }
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+            <div
+              className="grid grid-cols-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
+              role="group"
+              aria-label="Flight direction for weight check"
+            >
+              {(
+                [
+                  { key: 'going', label: 'Going (CEB → KIX)', shortLabel: 'Going (CEB→KIX)' },
+                  { key: 'returning', label: 'Returning (KIX → CEB)', shortLabel: 'Return (KIX→CEB)' },
+                ] as const
+              ).map((opt) => {
+                const active = flightDirection === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChangeFlightDirection(opt.key)}
+                    aria-pressed={active}
+                    className="min-h-[44px] px-2 sm:px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer text-center min-w-0"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    <span className="sm:hidden">{opt.shortLabel}</span>
+                    <span className="hidden sm:inline">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
         </div>
 
         {/* Return Flight Souvenir Preview Stepper */}

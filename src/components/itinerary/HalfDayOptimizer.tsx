@@ -240,7 +240,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
           {/* 3 Clean Control Groups */}
           <div className="flex flex-wrap gap-3">
             {/* Start From */}
-            <div className="space-y-1.5 flex-1 min-w-[210px]">
+            <div className="space-y-1.5 flex-1 min-w-0 sm:min-w-[210px] basis-full sm:basis-[210px]">
               <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                 Start from
               </span>
@@ -258,7 +258,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
                       type="button"
                       aria-pressed={active}
                       onClick={() => setStartPoint(opt.id)}
-                      className={`min-h-[44px] px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[44px] px-2.5 sm:px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
                         active
                           ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent font-semibold'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)]'
@@ -273,7 +273,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
             </div>
 
             {/* Spending Pace */}
-            <div className="space-y-1.5 flex-1 min-w-[200px]">
+            <div className="space-y-1.5 flex-1 min-w-0 sm:min-w-[200px] basis-full sm:basis-[200px]">
               <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                 Spending pace
               </span>
@@ -291,7 +291,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
                       type="button"
                       aria-pressed={active}
                       onClick={() => setPace(opt.id)}
-                      className={`min-h-[44px] px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[44px] px-2.5 sm:px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
                         active
                           ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent font-semibold'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)]'
@@ -305,7 +305,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
             </div>
 
             {/* Weather Mode */}
-            <div className="space-y-1.5 flex-1 min-w-[200px]">
+            <div className="space-y-1.5 flex-1 min-w-0 sm:min-w-[200px] basis-full sm:basis-[200px]">
               <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                 Weather mode
               </span>
@@ -323,7 +323,7 @@ Order 2–3 realistic stops by closing time with exact train/bus transfers and Y
                       type="button"
                       aria-pressed={active}
                       onClick={() => setWeatherMode(opt.id)}
-                      className={`min-h-[44px] px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[44px] px-2.5 sm:px-3 rounded-[8px] text-xs font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
                         active
                           ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] border-transparent font-semibold'
                           : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)]'

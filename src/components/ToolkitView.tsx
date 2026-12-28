@@ -455,7 +455,7 @@ export function ToolkitView() {
           </div>
 
           <div
-            className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 shrink-0"
+            className="grid grid-cols-2 sm:flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 w-full sm:w-auto max-w-full"
             role="group"
             aria-label="Phrase display mode"
           >
@@ -463,7 +463,7 @@ export function ToolkitView() {
               type="button"
               onClick={() => setMode('phrasebook')}
               aria-pressed={mode === 'phrasebook'}
-              className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+              className="min-h-[44px] px-2.5 sm:px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-w-0"
               style={
                 mode === 'phrasebook'
                   ? {
@@ -473,15 +473,15 @@ export function ToolkitView() {
                   : { color: 'var(--text-muted)' }
               }
             >
-              <BookOpen className="w-4 h-4" strokeWidth={1.9} />
-              <span>Phrase List</span>
+              <BookOpen className="w-4 h-4 shrink-0" strokeWidth={1.9} />
+              <span className="truncate">Phrase List</span>
             </button>
 
             <button
               type="button"
               onClick={() => setMode('flashcards')}
               aria-pressed={mode === 'flashcards'}
-              className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5"
+              className="min-h-[44px] px-2.5 sm:px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5 min-w-0"
               style={
                 mode === 'flashcards'
                   ? {
@@ -491,10 +491,9 @@ export function ToolkitView() {
                   : { color: 'var(--text-muted)' }
               }
             >
-              <Layers className="w-4 h-4" strokeWidth={1.9} />
-              <span className="tabular-nums">
-                Practice Cards
-                {dueCardCount > 0 ? ` · ${dueCardCount} due` : ''}
+              <Layers className="w-4 h-4 shrink-0" strokeWidth={1.9} />
+              <span className="tabular-nums truncate">
+                Practice{dueCardCount > 0 ? ` · ${dueCardCount} due` : ' Cards'}
               </span>
             </button>
           </div>
@@ -1038,7 +1037,7 @@ export function ToolkitView() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setLargePhrase(null)}
-            className="fixed inset-0 z-50 bg-black/60 p-4 flex items-center justify-center"
+            className="fixed inset-0 z-[60] bg-black/60 p-4 flex items-center justify-center"
           >
             <motion.div
               initial={prefersReduced ? false : { opacity: 0, scale: 0.97, y: 6 }}

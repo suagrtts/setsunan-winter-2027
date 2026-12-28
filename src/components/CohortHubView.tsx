@@ -350,7 +350,7 @@ export function CohortHubView() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
@@ -746,7 +746,7 @@ export function CohortHubView() {
         </div>
 
         {/* Right Sidebar: Trip Group & Official Contacts */}
-        <aside className="lg:col-span-4 space-y-5">
+        <aside className="lg:col-span-4 space-y-5 min-w-0">
           {/* Trip Group Summary */}
           <section className="surface-card p-6 space-y-4">
             <div className="space-y-1">

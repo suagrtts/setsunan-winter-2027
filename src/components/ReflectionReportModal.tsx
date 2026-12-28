@@ -436,7 +436,7 @@ export function ReflectionReportModal() {
     <AnimatePresence>
       {reportModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 no-print"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-2.5 sm:p-4 no-print"
           role="dialog"
           aria-modal="true"
           aria-labelledby="reflection-modal-title"
@@ -458,8 +458,8 @@ export function ReflectionReportModal() {
             className="relative z-10 w-full max-w-3xl max-h-[92dvh] surface-modal flex flex-col overflow-hidden"
           >
             {/* Header */}
-            <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
-              <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-3">
+              <div className="min-w-0">
                 <h2
                   id="reflection-modal-title"
                   className="text-base sm:text-lg font-semibold text-[var(--text-primary)]"
@@ -482,7 +482,7 @@ export function ReflectionReportModal() {
             </div>
 
             {/* Clean 2-Tab Switcher */}
-            <div className="px-5 sm:px-6 pt-4 pb-3 border-b border-[var(--border-subtle)]">
+            <div className="px-4 sm:px-6 pt-3.5 pb-3 border-b border-[var(--border-subtle)]">
               <div
                 role="tablist"
                 aria-label="Journal and Report tabs"
@@ -493,34 +493,38 @@ export function ReflectionReportModal() {
                   role="tab"
                   aria-selected={tab === 'recaps'}
                   onClick={() => setTab('recaps')}
-                  className={`flex-1 sm:flex-initial min-h-[44px] px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  className={`flex-1 sm:flex-initial min-h-[44px] px-2.5 sm:px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
                     tab === 'recaps'
                       ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border border-[var(--border-default)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <BookOpen className="w-4 h-4 shrink-0" />
-                  Nightly Recaps ({journalEntries.length}/13)
+                  <span className="truncate">
+                    <span className="hidden sm:inline">Nightly </span>Recaps ({journalEntries.length}/13)
+                  </span>
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={tab === 'report'}
                   onClick={() => setTab('report')}
-                  className={`flex-1 sm:flex-initial min-h-[44px] px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  className={`flex-1 sm:flex-initial min-h-[44px] px-2.5 sm:px-4 rounded-[7px] text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
                     tab === 'report'
                       ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border border-[var(--border-default)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <FileText className="w-4 h-4 shrink-0" />
-                  CIT-U Report & Slides
+                  <span className="truncate">
+                    CIT-U Report<span className="hidden sm:inline"> & Slides</span>
+                  </span>
                 </button>
               </div>
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-5">
+            <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-5">
               {tab === 'recaps' ? (
                 <>
                   {/* Day Pill Rail */}

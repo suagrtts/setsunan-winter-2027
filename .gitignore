@@ -33,3 +33,7 @@ desktop.ini
 
 # TypeScript incremental info
 *.tsbuildinfo
+
+# Local device screenshots & debug captures (NEVER commit)
+screenshots/
+

@@ -422,7 +422,7 @@ Please evaluate my pronunciation, long vowels, polite desu/masu phrasing, and pa
           role="dialog"
           aria-modal="true"
           aria-labelledby="presentation-coach-heading"
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6"
         >
           <motion.div
             initial={{ opacity: 0 }}

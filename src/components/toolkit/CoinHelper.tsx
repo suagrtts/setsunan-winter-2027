@@ -372,7 +372,7 @@ export function CoinHelper() {
       {/* Sub-mode switcher: Coin Guide & Smart Change vs Speed Drill */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div
-          className="inline-flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
+          className="grid grid-cols-2 sm:inline-flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 w-full sm:w-auto max-w-full"
           role="group"
           aria-label="Japanese coin helper mode"
         >
@@ -380,7 +380,7 @@ export function CoinHelper() {
             type="button"
             onClick={() => setSubTab('guide')}
             aria-pressed={subTab === 'guide'}
-            className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-2.5 sm:px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
             style={
               subTab === 'guide'
                 ? {
@@ -390,15 +390,15 @@ export function CoinHelper() {
                 : { color: 'var(--text-muted)' }
             }
           >
-            <Coins className="w-3.5 h-3.5" strokeWidth={1.9} />
-            <span>Coin Guide & Clear My Coins</span>
+            <Coins className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+            <span className="truncate">Coin Guide & Clear</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab('drill')}
             aria-pressed={subTab === 'drill'}
-            className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-2.5 sm:px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 min-w-0"
             style={
               subTab === 'drill'
                 ? {
@@ -408,8 +408,8 @@ export function CoinHelper() {
                 : { color: 'var(--text-muted)' }
             }
           >
-            <Timer className="w-3.5 h-3.5" strokeWidth={1.9} />
-            <span>Practice Paying Fast</span>
+            <Timer className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+            <span className="truncate">Practice Fast</span>
           </button>
         </div>
 

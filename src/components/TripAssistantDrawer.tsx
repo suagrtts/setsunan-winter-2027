@@ -335,6 +335,7 @@ export function TripAssistantDrawer({
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const streamingMsgIdRef = useRef<string | null>(null);
@@ -429,10 +430,16 @@ export function TripAssistantDrawer({
     return () => window.clearTimeout(timer);
   }, [assistantOpen]);
 
-  // Gentle auto-scroll to keep latest streamed line visible
+  // Gentle auto-scroll to keep latest streamed line visible (NEVER scroll away from top on empty state!)
   const latestMessageLen = messages.length > 0 ? messages[messages.length - 1].text.length : 0;
   useEffect(() => {
     if (!assistantOpen) return;
+    if (messages.length === 0 && !sending && !notice) {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+      return;
+    }
     scrollEndRef.current?.scrollIntoView({
       behavior: prefersReduced || streamingHasText ? 'auto' : 'smooth',
       block: 'end',
@@ -939,7 +946,7 @@ export function TripAssistantDrawer({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={handleClose}
-          className="fixed inset-0 z-50 bg-black/50 flex justify-end"
+          className="fixed inset-0 z-[60] bg-black/55 flex justify-end"
         >
           <motion.aside
             initial={prefersReduced ? false : { x: 28, opacity: 0 }}
@@ -952,9 +959,9 @@ export function TripAssistantDrawer({
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`relative w-full ${
-              wideMode ? 'max-w-3xl' : 'max-w-lg'
-            } h-[100dvh] bg-[var(--bg-elevated)] border-l border-[var(--border-default)] flex flex-col overflow-hidden transition-[max-width] duration-200 ease-out`}
+            className={`fixed inset-0 sm:inset-y-0 sm:left-auto sm:right-0 z-[60] w-full ${
+              wideMode ? 'sm:max-w-3xl' : 'sm:max-w-lg'
+            } h-[100dvh] max-h-[100dvh] bg-[var(--bg-elevated)] sm:border-l border-[var(--border-default)] flex flex-col overflow-hidden transition-[max-width] duration-200 ease-out`}
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             {/* Monochrome Drag-and-Drop Photo Overlay */}
@@ -983,7 +990,7 @@ export function TripAssistantDrawer({
             </AnimatePresence>
 
             {/* Header */}
-            <header className="px-5 py-4 border-b border-[var(--border-subtle)] shrink-0 space-y-2.5">
+            <header className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] shrink-0 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
@@ -1111,11 +1118,14 @@ export function TripAssistantDrawer({
             )}
 
             {/* Messages Scroll Body */}
-            <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+            <div
+              ref={scrollContainerRef}
+              className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-5 py-5 sm:py-6 space-y-6"
+            >
               {messages.length === 0 ? (
-                <div className="space-y-5 pt-2">
+                <div className="space-y-5">
                   <div className="space-y-1.5">
-                    <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] mb-3">
+                    <div className="w-9 h-9 rounded-[10px] bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] mb-2.5">
                       <MessageSquare className="w-4 h-4" strokeWidth={1.9} />
                     </div>
                     <h3 className="text-base font-semibold text-[var(--text-primary)]">
@@ -1407,7 +1417,7 @@ export function TripAssistantDrawer({
             </div>
 
             {/* Unified Single-Surface Auto-Growing Composer */}
-            <footer className="px-4 pb-4 pt-2 bg-[var(--bg-elevated)] shrink-0 space-y-2">
+            <footer className="px-3 sm:px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[var(--bg-elevated)] shrink-0 space-y-2">
               {composerError && (
                 <div
                   role="alert"
@@ -1592,8 +1602,8 @@ export function TripAssistantDrawer({
                     </div>
 
                     {/* Bottom Toolbar Inside Composer */}
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
-                      <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-1.5 pt-1">
+                      <div className="flex items-center gap-0.5 sm:gap-1">
                         <button
                           type="button"
                           onClick={() => fileInputRef.current?.click()}
@@ -1622,7 +1632,7 @@ export function TripAssistantDrawer({
                           disabled={sending}
                           aria-label="Listen and translate live Japanese speech"
                           title="Listen to spoken Japanese & translate"
-                          className={`min-h-[44px] min-w-[44px] px-2.5 rounded-[10px] transition-colors inline-flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 ${
+                          className={`min-h-[44px] min-w-[44px] sm:px-2.5 rounded-[10px] transition-colors inline-flex items-center justify-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-45 ${
                             assistantIntent === 'interpret_jp'
                               ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
@@ -1633,7 +1643,7 @@ export function TripAssistantDrawer({
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1 sm:gap-1.5">
                         <div
                           className="inline-flex rounded-[10px] bg-[var(--bg-subtle)] p-0.5"
                           role="group"
@@ -1652,7 +1662,7 @@ export function TripAssistantDrawer({
                                 type="button"
                                 onClick={() => setResponseMode(opt.key)}
                                 aria-pressed={active}
-                                className="min-h-[44px] px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                                className="min-h-[44px] min-w-[44px] px-2 sm:px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
                                 style={
                                   active
                                     ? {
@@ -1674,7 +1684,7 @@ export function TripAssistantDrawer({
                             onClick={stopGenerating}
                             aria-label="Stop generating"
                             title="Stop generating"
-                            className="btn-primary !min-w-[44px] !px-3 shrink-0"
+                            className="btn-primary !min-w-[44px] !px-2.5 sm:!px-3 shrink-0"
                           >
                             <Square className="w-3.5 h-3.5 fill-current" strokeWidth={2} />
                           </button>
@@ -1683,7 +1693,7 @@ export function TripAssistantDrawer({
                             type="submit"
                             disabled={!inputText.trim() && !attachedImage}
                             aria-label="Send message"
-                            className="btn-primary !min-w-[44px] !px-3 shrink-0 disabled:opacity-35 disabled:cursor-not-allowed"
+                            className="btn-primary !min-w-[44px] !px-2.5 sm:!px-3 shrink-0 disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
                           </button>

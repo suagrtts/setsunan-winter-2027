@@ -156,7 +156,7 @@ export function TransitView() {
   const arrivalPhp = Math.round(1400 * fxRate);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Page Header + Survival Action Row */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1">
@@ -241,7 +241,7 @@ export function TransitView() {
       <div
         role="tablist"
         aria-label="Train and direction guides"
-        className="inline-flex flex-wrap items-center p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-default)] gap-1 w-full sm:w-auto"
+        className="inline-flex flex-wrap items-center p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-default)] gap-1 w-full sm:w-auto min-w-0"
       >
         {[
           { id: 'arrival' as const, label: 'Airport to Dorm' },

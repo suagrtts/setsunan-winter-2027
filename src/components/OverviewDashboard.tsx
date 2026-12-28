@@ -593,8 +593,8 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   return (
     <div className="space-y-8">
       {/* Row 1: Calm Spacious Hero + Dynamic Up Next */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+        <div className="lg:col-span-7 min-w-0 surface-card p-5 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-[var(--text-muted)]">
@@ -724,11 +724,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                       { label: 'Minutes', value: String(countdown.minutes).padStart(2, '0') },
                       { label: 'Seconds', value: String(countdown.seconds).padStart(2, '0') },
                     ].map((unit) => (
-                      <div key={unit.label} className="px-2 sm:px-4 first:pl-0 last:pr-0">
-                        <div className="font-mono-data text-2xl sm:text-[28px] font-semibold text-[var(--text-primary)] leading-none">
+                      <div key={unit.label} className="px-1.5 sm:px-4 first:pl-0 last:pr-0 min-w-0">
+                        <div className="font-mono-data text-xl sm:text-[28px] font-semibold text-[var(--text-primary)] leading-none">
                           {unit.value}
                         </div>
-                        <div className="text-xs text-[var(--text-muted)] mt-1.5">{unit.label}</div>
+                        <div className="text-[11px] sm:text-xs text-[var(--text-muted)] mt-1.5 truncate">
+                          {unit.label}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -962,7 +964,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         </div>
 
         {/* Dynamic Up Next Card (Today's Osaka Schedule in Osaka Mode OR #1 open task pre-trip) */}
-        <div className="lg:col-span-5 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
+        <div className="lg:col-span-5 min-w-0 surface-card p-5 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -1210,7 +1212,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       </section>
 
       {/* Row 2: Before You Fly — Smart Urgency List + Settling Cross-Off + Collapsible Completed */}
-      <section ref={checklistSectionRef} className="surface-card p-6 sm:p-8">
+      <section ref={checklistSectionRef} className="surface-card p-5 sm:p-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">
@@ -1438,7 +1440,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
           type="button"
           onClick={() => setFlightOpen((v) => !v)}
           aria-expanded={flightOpen}
-          className="w-full min-h-[60px] px-6 sm:px-8 py-4 flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+          className="w-full min-h-[60px] px-5 sm:px-8 py-4 flex items-center justify-between gap-3 sm:gap-4 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
         >
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[var(--text-primary)]">
@@ -1467,18 +1469,18 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               transition={{ duration: shouldReduceMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-hidden"
             >
-              <div className="px-6 sm:px-8 pb-7 pt-4 border-t border-[var(--border-subtle)] space-y-5">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="surface-subtle p-4 space-y-3.5">
-                    <div className="flex items-center justify-between text-xs">
+              <div className="px-5 sm:px-8 pb-6 sm:pb-7 pt-4 border-t border-[var(--border-subtle)] space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+                  <div className="surface-subtle p-4 space-y-3.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                        <PlaneLanding className="w-4 h-4 text-[var(--text-muted)]" />
+                        <PlaneLanding className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                         Sun, Jan 17 · Landing in Osaka
                       </span>
                       <span className="font-mono-data text-[var(--text-muted)]">CEB → KIX</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="arrival-flight"
@@ -1540,16 +1542,16 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                     )}
                   </div>
 
-                  <div className="surface-subtle p-4 space-y-3.5">
-                    <div className="flex items-center justify-between text-xs">
+                  <div className="surface-subtle p-4 space-y-3.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="inline-flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                        <PlaneTakeoff className="w-4 h-4 text-[var(--text-muted)]" />
+                        <PlaneTakeoff className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                         Fri, Jan 29 · Flying Home
                       </span>
                       <span className="font-mono-data text-[var(--text-muted)]">KIX → CEB</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="departure-flight"
@@ -1720,7 +1722,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             animate={{ opacity: 1, y: 0 }}
             exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-3 pl-4 pr-2 py-1.5 rounded-[12px] bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]"
+            className="fixed bottom-[76px] lg:bottom-6 inset-x-3 sm:inset-x-auto sm:right-6 z-40 flex items-center justify-between gap-3 pl-4 pr-2 py-1.5 rounded-[12px] bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)]"
             style={{ boxShadow: 'var(--shadow-floating)' }}
           >
             <span className="text-xs font-medium">Completed: {undoToast.label}</span>
@@ -1740,7 +1742,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       <AnimatePresence>
         {dormKanjiOpen && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-labelledby="dorm-kanji-title"
@@ -1831,7 +1833,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       <AnimatePresence>
         {flywireDrawerOpen && (
           <div
-            className="fixed inset-0 z-50 flex justify-end"
+            className="fixed inset-0 z-[60] flex justify-end"
             role="dialog"
             aria-modal="true"
             aria-labelledby="flywire-drawer-title"

@@ -181,7 +181,7 @@ export function PrintCheatSheet() {
       {/* Screen Preview Modal */}
       {printSheetOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 no-print"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 no-print"
           role="dialog"
           aria-modal="true"
           aria-labelledby="print-sheet-title"
@@ -192,8 +192,8 @@ export function PrintCheatSheet() {
           />
 
           <div className="relative z-10 w-full max-w-3xl surface-modal flex flex-col max-h-[90dvh] overflow-hidden">
-            <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
-              <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
                 <h2
                   id="print-sheet-title"
                   className="text-base font-semibold text-[var(--text-primary)]"
@@ -220,7 +220,7 @@ export function PrintCheatSheet() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+            <div className="px-4 sm:px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3">
               <button type="button" onClick={closePrintSheet} className="btn-secondary">
                 Close
               </button>

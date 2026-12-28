@@ -568,7 +568,7 @@ export function TaxFreeBasketCard({
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:items-end gap-2">
+                  <div className="flex flex-col sm:items-end gap-2 w-full sm:w-auto">
                     <label
                       htmlFor="taxfree-payment-method"
                       className="sr-only"
@@ -581,7 +581,7 @@ export function TaxFreeBasketCard({
                       onChange={(e) =>
                         setPaymentMethod(e.target.value as ExpenseItem['paymentMethod'])
                       }
-                      className="input-field !bg-[var(--bg-surface)] !w-auto !text-xs cursor-pointer"
+                      className="input-field !bg-[var(--bg-surface)] w-full sm:!w-auto !text-xs cursor-pointer"
                     >
                       <option value="Card">Paid with Card</option>
                       <option value="GCash / GoTyme">Paid with GCash / GoTyme</option>

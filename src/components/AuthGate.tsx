@@ -245,7 +245,7 @@ export function AuthGate() {
 
                   {mode === 'signup' && (
                     <div>
-                      <div className="flex items-baseline justify-between gap-2 mb-1.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-1.5">
                         <label
                           htmlFor="gate-group-code"
                           className="block text-xs font-medium text-[var(--text-secondary)]"

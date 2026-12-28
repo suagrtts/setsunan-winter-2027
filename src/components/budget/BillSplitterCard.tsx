@@ -255,7 +255,7 @@ export function BillSplitterCard({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full sm:shrink-0">
               <button
                 type="button"
                 onClick={handleCopySummary}

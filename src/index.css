@@ -120,6 +120,7 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    overflow-x: clip;
   }
 
   body {
@@ -127,6 +128,11 @@
     min-height: 100dvh;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    overflow-x: clip;
+  }
+
+  #root {
+    min-height: 100dvh;
     overflow-x: clip;
   }
 
@@ -150,6 +156,7 @@
   background-color: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: 14px;
+  min-width: 0;
 }
 
 .surface-subtle {

@@ -205,7 +205,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         : 'Saved online';
 
   return (
-    <div className="min-h-[100dvh] flex flex-col lg:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)] no-print">
+    <div className="min-h-[100dvh] w-full min-w-0 flex flex-col lg:flex-row bg-[var(--bg-canvas)] text-[var(--text-primary)] no-print">
       {/* Desktop Left Navigation Rail */}
       <aside
         aria-label="Primary navigation"
@@ -339,15 +339,15 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/82'
           }`}
         >
-          <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-3">
+          <div className="max-w-[1080px] mx-auto px-3 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3">
             {/* Mobile Brand */}
             <button
               type="button"
               onClick={() => onSelectTab('overview')}
-              className="flex lg:hidden items-center gap-2 min-h-[44px] shrink-0 whitespace-nowrap cursor-pointer"
+              className="flex lg:hidden items-center gap-2 min-h-[44px] min-w-0 shrink cursor-pointer"
             >
               <BrandMark />
-              <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+              <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)] truncate">
                 {PROGRAM_INFO.brandShort}
               </span>
             </button>
@@ -385,12 +385,8 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
               </span>
             </div>
 
-            {/* Right Minimal Controls: Search ⌘K + Theme (mobile) + Account */}
+            {/* Right Minimal Controls: Search ⌘K + Ask AI + Theme (mobile) + Account */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              <span className="sm:hidden font-mono-data text-xs text-[var(--text-muted)] whitespace-nowrap pr-1">
-                {countdownText}
-              </span>
-
               <button
                 type="button"
                 onClick={openCommandPalette}
@@ -446,15 +442,15 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 w-full max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 pt-7 pb-28 lg:pb-16">
+        <main className="flex-1 w-full min-w-0 max-w-[1080px] mx-auto px-3 sm:px-6 lg:px-10 pt-6 sm:pt-7 pb-24 lg:pb-14">
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile Bottom Tab Bar (z-30 strictly below z-[60] modals & drawers) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 w-full z-30 min-h-[60px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid grid-cols-6 max-w-lg mx-auto px-1 pb-1">
           {navItems.map((item) => {

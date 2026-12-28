@@ -52,9 +52,9 @@ export function CommuteCalculator() {
   const nineDayPhp = Math.round(9540 * fxRate);
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 min-w-0">
       {/* Departure Time Calculator */}
-      <div className="xl:col-span-8 surface-card p-6 space-y-5">
+      <div className="xl:col-span-8 surface-card p-5 sm:p-6 space-y-5 min-w-0">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h3 className="text-lg font-semibold text-[var(--text-primary)]">

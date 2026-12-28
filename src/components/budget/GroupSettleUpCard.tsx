@@ -737,7 +737,7 @@ export function GroupSettleUpCard() {
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:shrink-0">
                         <div className="text-left sm:text-right tabular-nums mr-1">
                           <div className="text-sm font-mono-data font-semibold text-[var(--text-primary)]">
                             {formatJpy(split.amountJpy)}

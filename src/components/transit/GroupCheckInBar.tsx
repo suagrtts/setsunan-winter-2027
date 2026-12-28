@@ -166,7 +166,7 @@ export function GroupCheckInBar({
     <section
       id={compact ? undefined : 'group-checkin-bar'}
       aria-labelledby={compact ? 'compact-checkin-heading' : 'group-checkin-heading'}
-      className="surface-card p-5 space-y-4"
+      className="surface-card p-4 sm:p-5 space-y-4 min-w-0"
     >
       {/* Top Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -312,7 +312,7 @@ export function GroupCheckInBar({
           </div>
 
           {/* Note Input + Open-to-Join Toggle + Submit */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0">
             <label htmlFor={compact ? 'checkin-note-compact' : 'checkin-note'} className="sr-only">
               Optional check-in note
             </label>
@@ -322,8 +322,8 @@ export function GroupCheckInBar({
               maxLength={120}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder='Optional note (e.g. "Eating Ichiran — join me!")'
-              className="input-field flex-1"
+              placeholder="Optional note (e.g. Eating ramen — join!)"
+              className="input-field flex-1 min-w-0"
             />
 
             <button

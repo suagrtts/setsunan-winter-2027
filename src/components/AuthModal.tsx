@@ -54,7 +54,7 @@ export function AuthModal() {
     <AnimatePresence>
       {authModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="auth-modal-title"
@@ -73,7 +73,7 @@ export function AuthModal() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: 6 }}
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="relative w-full max-w-md surface-modal p-6 z-10 max-h-[90dvh] overflow-y-auto"
+            className="relative w-full max-w-md surface-modal p-5 sm:p-6 z-10 max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-4 mb-5">
               <div>
@@ -154,7 +154,7 @@ export function AuthModal() {
                 <p className="text-xs font-medium text-[var(--accent-done)]">{successMsg}</p>
               )}
 
-              <div className="flex items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => void signOut()}

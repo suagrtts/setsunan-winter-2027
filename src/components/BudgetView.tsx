@@ -868,7 +868,7 @@ export function BudgetView() {
                   </span>
                 )}
               </div>
-              <div className="flex items-stretch gap-1.5">
+              <div className="flex items-stretch gap-1.5 min-w-0">
                 <div className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 shrink-0">
                   {(['JPY', 'PHP'] as const).map((curr) => (
                     <button
@@ -876,7 +876,7 @@ export function BudgetView() {
                       type="button"
                       onClick={() => setInputCurrency(curr)}
                       aria-pressed={inputCurrency === curr}
-                      className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] text-xs font-mono-data font-semibold transition-colors cursor-pointer"
+                      className="min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-[8px] text-xs font-mono-data font-semibold transition-colors cursor-pointer"
                       style={
                         inputCurrency === curr
                           ? {
@@ -902,7 +902,7 @@ export function BudgetView() {
                     if (formError) setFormError(null);
                   }}
                   placeholder={inputCurrency === 'JPY' ? '1060' : '500'}
-                  className="input-field !bg-[var(--bg-surface)] font-mono-data tabular-nums"
+                  className="input-field min-w-0 flex-1 !bg-[var(--bg-surface)] font-mono-data tabular-nums"
                 />
               </div>
             </div>
