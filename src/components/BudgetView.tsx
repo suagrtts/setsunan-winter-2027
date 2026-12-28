@@ -6,6 +6,7 @@ import {
   Cloud,
   Download,
   Landmark,
+  MessageSquare,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -137,6 +138,7 @@ export function BudgetView() {
     addExpense,
     deleteExpense,
     syncStatus,
+    openAssistant,
   } = useTripStore();
 
   const prefersReduced = useReducedMotion();
@@ -423,9 +425,25 @@ export function BudgetView() {
             </div>
           </div>
 
-          <p className="text-xs text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-3.5 leading-relaxed">
-            Daily train and bus fares to school (~¥10,000 for 9–10 days) are paid separately from the ¥85,000 program fee.
-          </p>
+          <div className="border-t border-[var(--border-subtle)] pt-3.5 flex flex-col gap-2">
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Daily train and bus fares to school (~¥10,000 for 9–10 days) are paid separately from the ¥85,000 program fee.
+            </p>
+            <div>
+              <button
+                type="button"
+                onClick={() =>
+                  openAssistant(
+                    'Review my current Osaka trip spending and remaining budget in Yen and PHP, and suggest practical ways to save on food and transit.'
+                  )
+                }
+                className="btn-ghost !text-xs -ml-3"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+                <span>Ask AI to review budget</span>
+              </button>
+            </div>
+          </div>
         </section>
       </div>
 

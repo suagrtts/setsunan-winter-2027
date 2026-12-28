@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
-import { ExternalLink, Maximize2 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { ExternalLink, Maximize2, MessageSquare } from 'lucide-react';
 import { KEY_LOCATIONS } from '../../data/tripData';
 import { useTripStore } from '../../lib/store';
 import type { KanjiLocationKey } from './KanjiAddressModal';
@@ -27,7 +27,7 @@ const MAP_NODES: MapNode[] = [
   {
     id: 'noe',
     label: 'Noe (Dorm)',
-    subLabel: 'Home base',
+    subLabel: 'You stay here',
     jp: '野江駅・国際学生宿舎',
     x: 420,
     y: 230,
@@ -273,7 +273,7 @@ interface KansaiRailMapProps {
 
 export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { fxRate } = useTripStore();
+  const { fxRate, openAssistant } = useTripStore();
   const [selectedId, setSelectedId] = useState<string>('setsunan');
 
   const selectedNode = useMemo(
@@ -285,6 +285,16 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
     selectedNode.fareJpy && selectedNode.fareJpy > 0
       ? Math.round(selectedNode.fareJpy * fxRate)
       : null;
+
+  const handleAskAiRoute = () => {
+    const fareText = selectedNode.fareLabel
+      ? selectedNode.fareLabel
+      : selectedNode.fareJpy && selectedNode.fareJpy > 0
+        ? `¥${selectedNode.fareJpy.toLocaleString()}${selectedPhp !== null ? ` (about ₱${selectedPhp.toLocaleString()})` : ''}`
+        : 'free / walking';
+    const prompt = `Give me clear step-by-step directions from Noe Station (Dorm) to ${selectedNode.label} (${selectedNode.jp}). Planned route: ${selectedNode.routeLine}. Estimated time: ${selectedNode.travelTime}, fare: ${fareText}. Include which platform/exit or train type to watch out for, and the easiest way back to Noe.`;
+    openAssistant(prompt);
+  };
 
   return (
     <section
@@ -438,7 +448,26 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
                 {/* Generous invisible hit circle for easy touch selection */}
                 <circle cx={node.x} cy={node.y} r="22" fill="transparent" />
 
-                {/* Selection ring */}
+                {/* Calm monochrome pulse ring around selected station */}
+                {isSelected && !prefersReducedMotion && (
+                  <motion.circle
+                    key={`pulse-${node.id}`}
+                    cx={node.x}
+                    cy={node.y}
+                    fill="none"
+                    stroke="var(--text-primary)"
+                    strokeWidth="1.5"
+                    initial={{ r: 8, opacity: 0.45 }}
+                    animate={{ r: 19, opacity: 0 }}
+                    transition={{
+                      duration: 1.8,
+                      repeat: Infinity,
+                      ease: 'easeOut',
+                    }}
+                  />
+                )}
+
+                {/* Selection / Hub ring */}
                 {(isSelected || isHub) && (
                   <circle
                     cx={node.x}
@@ -464,6 +493,16 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
                   stroke="var(--text-primary)"
                   strokeWidth="2"
                 />
+
+                {/* Crisp inner center dot on Noe (Dorm) hub */}
+                {isHub && (
+                  <circle
+                    cx={node.x}
+                    cy={node.y}
+                    r="2.2"
+                    fill="var(--ink-solid-fg)"
+                  />
+                )}
 
                 {/* Label */}
                 <text
@@ -517,63 +556,80 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
       </div>
 
       {/* Selected Station Detail Strip */}
-      <div className="surface-subtle p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-            <span className="text-sm font-semibold text-[var(--text-primary)]">
-              {selectedNode.label}
-            </span>
-            <span className="font-jp text-xs text-[var(--text-muted)]">
-              {selectedNode.jp}
-            </span>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={selectedNode.id}
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 3 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -2 }}
+          transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          className="surface-subtle p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <span className="text-sm font-semibold text-[var(--text-primary)]">
+                {selectedNode.label}
+              </span>
+              <span className="font-jp text-xs text-[var(--text-muted)]">
+                {selectedNode.jp}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
+                {selectedNode.travelTime}
+              </span>
+              <span className="text-[var(--text-muted)]">·</span>
+              <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
+                {selectedNode.fareLabel
+                  ? selectedNode.fareLabel
+                  : selectedNode.fareJpy && selectedNode.fareJpy > 0
+                    ? `¥${selectedNode.fareJpy.toLocaleString()}`
+                    : 'Free'}
+                {selectedPhp !== null && (
+                  <span className="font-normal text-[var(--text-muted)] ml-1">
+                    (≈₱{selectedPhp.toLocaleString()})
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5">
+              {selectedNode.routeLine}
+            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
-              {selectedNode.travelTime}
-            </span>
-            <span className="text-[var(--text-muted)]">·</span>
-            <span className="font-mono-data font-semibold text-[var(--text-primary)] tabular-nums">
-              {selectedNode.fareLabel
-                ? selectedNode.fareLabel
-                : selectedNode.fareJpy && selectedNode.fareJpy > 0
-                  ? `¥${selectedNode.fareJpy.toLocaleString()}`
-                  : 'Free'}
-              {selectedPhp !== null && (
-                <span className="font-normal text-[var(--text-muted)] ml-1">
-                  (≈₱{selectedPhp.toLocaleString()})
-                </span>
-              )}
-            </span>
-          </div>
-
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5">
-            {selectedNode.routeLine}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {selectedNode.kanjiKey && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenKanjiCard(selectedNode.kanjiKey!)}
-              className="btn-secondary"
+              onClick={handleAskAiRoute}
+              className="btn-ghost"
             >
-              <Maximize2 className="w-4 h-4" strokeWidth={1.9} />
-              Show Japanese Address
+              <MessageSquare className="w-4 h-4" strokeWidth={1.9} />
+              <span>Ask AI about this route</span>
             </button>
-          )}
-          <a
-            href={selectedNode.mapsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-primary"
-          >
-            <span>Open in Google Maps</span>
-            <ExternalLink className="w-4 h-4" strokeWidth={1.9} />
-          </a>
-        </div>
-      </div>
+            {selectedNode.kanjiKey && (
+              <button
+                type="button"
+                onClick={() => onOpenKanjiCard(selectedNode.kanjiKey!)}
+                className="btn-secondary"
+              >
+                <Maximize2 className="w-4 h-4" strokeWidth={1.9} />
+                Show Japanese Address
+              </button>
+            )}
+            <a
+              href={selectedNode.mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary"
+            >
+              <span>Open in Google Maps</span>
+              <ExternalLink className="w-4 h-4" strokeWidth={1.9} />
+            </a>
+          </div>
+        </motion.div>
+      </AnimatePresence>
     </section>
   );
 }

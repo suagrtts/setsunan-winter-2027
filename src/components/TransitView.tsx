@@ -225,13 +225,25 @@ export function TransitView() {
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[44px] flex-1 sm:flex-initial px-4 rounded-[8px] text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              className={`relative min-h-[44px] flex-1 sm:flex-initial px-4 rounded-[8px] text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-default)] font-semibold'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
+                  ? 'text-[var(--text-primary)] font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {tab.label}
+              {active && (
+                <motion.span
+                  layoutId="transit-route-tab-pill"
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 520, damping: 38 }
+                  }
+                  className="absolute inset-0 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)]"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
             </button>
           );
         })}

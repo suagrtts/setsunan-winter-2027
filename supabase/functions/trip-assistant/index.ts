@@ -56,11 +56,14 @@ interface IncomingImage {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
 }
 
+type AssistantMode = 'fast' | 'detailed';
+
 interface TripAssistantRequest {
   messages: IncomingMessage[];
   tripContext: string;
   image?: IncomingImage;
   activeTab?: string;
+  mode?: AssistantMode;
 }
 
 type AssistantAction =
@@ -195,16 +198,24 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-function buildSystemInstruction(tripContext: string, activeTab?: string): string {
+function buildSystemInstruction(
+  tripContext: string,
+  activeTab?: string,
+  mode: AssistantMode = 'fast'
+): string {
   const safeTab =
     activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
+  const lengthRule =
+    mode === 'detailed'
+      ? 'Provide thorough, well-structured Markdown (bullet lists, bold key steps, or compact tables when comparing options) with practical Osaka tips.'
+      : 'Keep answers concise, crisp, and scannable (bullet points, bold key steps, under ~220 words unless the student explicitly asks for a full detailed plan).';
 
   return [
     "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
     '',
     'CORE RULES:',
     '1. Ground every trip fact strictly in the <trip_context> block below (live deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, and phrases). Never invent fake train lines, bus stops, prices, or deadlines.',
-    '2. Write in warm, clear, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. Keep answers concise, scannable, and directly actionable (short paragraphs or bullet points).',
+    `2. Write in warm, clear, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
     '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
     '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
     '5. Output valid JSON matching the schema with `reply`, `actions` (0 to 3 items), and `followUps` (2 short prompts).',
@@ -381,6 +392,75 @@ function sanitizeFollowUps(raw: unknown): string[] {
     .slice(0, 3);
 }
 
+function extractReplyFromMalformedJson(source: string): string | null {
+  const trimmed = source.trim();
+  if (!trimmed.startsWith('{')) return null;
+
+  const keyMatch = /"reply"\s*:\s*"/.exec(trimmed);
+  if (!keyMatch) return null;
+
+  let i = keyMatch.index + keyMatch[0].length;
+  let out = '';
+
+  while (i < trimmed.length) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      // Proper closing quote of the "reply" string value
+      break;
+    }
+    if (ch === '\\') {
+      if (i + 1 >= trimmed.length) {
+        // Truncated right on a trailing escape slash
+        break;
+      }
+      const esc = trimmed[i + 1];
+      if (esc === '"') {
+        out += '"';
+        i += 2;
+      } else if (esc === '\\') {
+        out += '\\';
+        i += 2;
+      } else if (esc === '/') {
+        out += '/';
+        i += 2;
+      } else if (esc === 'n') {
+        out += '\n';
+        i += 2;
+      } else if (esc === 'r') {
+        out += '\r';
+        i += 2;
+      } else if (esc === 't') {
+        out += '\t';
+        i += 2;
+      } else if (esc === 'b') {
+        out += '\b';
+        i += 2;
+      } else if (esc === 'f') {
+        out += '\f';
+        i += 2;
+      } else if (esc === 'u') {
+        const hex = trimmed.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 6;
+        } else {
+          // Truncated mid-\uXXXX escape
+          break;
+        }
+      } else {
+        out += esc;
+        i += 2;
+      }
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+
+  const cleaned = out.trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function parseAssistantOutput(rawText: string): {
   reply: string;
   actions: AssistantAction[];
@@ -404,8 +484,18 @@ function parseAssistantOutput(rawText: string): {
       followUps: sanitizeFollowUps(parsed.followUps),
     };
   } catch {
+    const recoveredReply = extractReplyFromMalformedJson(withoutFences);
+    if (recoveredReply) {
+      return {
+        reply: recoveredReply,
+        actions: [],
+        followUps: [],
+      };
+    }
     return {
-      reply: trimmed || 'Sorry, I could not generate a reply. Please try again.',
+      reply:
+        withoutFences ||
+        'Sorry, I could not generate a reply. Please try again.',
       actions: [],
       followUps: [],
     };
@@ -649,6 +739,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
     };
   });
 
+  const mode: AssistantMode =
+    payload.mode === 'detailed' ? 'detailed' : 'fast';
+  const generationConfig =
+    mode === 'detailed'
+      ? { thinking_level: 'medium' as const, max_output_tokens: 6144 }
+      : { thinking_level: 'minimal' as const, max_output_tokens: 4096 };
+
   // 5. Invoke Gemini Helium via @google/genai Interactions API (default v1)
   try {
     const ai = new GoogleGenAI({ apiKey });
@@ -657,7 +754,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
       store: false,
       system_instruction: buildSystemInstruction(
         tripContext,
-        payload.activeTab
+        payload.activeTab,
+        mode
       ),
       input: inputSteps,
       response_format: {
@@ -665,9 +763,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         mime_type: 'application/json',
         schema: RESPONSE_JSON_SCHEMA,
       },
-      generation_config: {
-        max_output_tokens: 1400,
-      },
+      generation_config: generationConfig,
     });
 
     const rawText = interaction.output_text ?? '';

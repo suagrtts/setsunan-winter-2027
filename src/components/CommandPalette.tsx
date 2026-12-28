@@ -498,9 +498,9 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         </div>
 
         {/* Quiet Footer Hint */}
-        <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+        <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
           <span>↑↓ Navigate · Enter Open · Esc Close</span>
-          <span className="font-mono-data">⌘K / Ctrl+K</span>
+          <span className="font-mono-data">1–6 Tabs · ⌘K Search · ⌘J Ask AI</span>
         </div>
       </div>
     </div>

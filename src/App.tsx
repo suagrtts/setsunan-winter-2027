@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Languages, Users } from 'lucide-react';
 import type { AppTab, ToolkitSubTab } from './data/tripData';
 import { AuthGate } from './components/AuthGate';
@@ -17,18 +17,79 @@ import { ToolkitView } from './components/ToolkitView';
 import { CohortHubView } from './components/CohortHubView';
 import { useTripStore } from './lib/store';
 
+const TAB_SHORTCUT_ORDER: AppTab[] = [
+  'overview',
+  'itinerary',
+  'transit',
+  'budget',
+  'packing',
+  'toolkit',
+];
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('overview');
   const [toolkitSubTab, setToolkitSubTab] = useState<ToolkitSubTab>('toolkit');
-  const { user, authLoading, cohortMessages } = useTripStore();
+  const shouldReduceMotion = useReducedMotion();
+  const {
+    user,
+    authLoading,
+    cohortMessages,
+    authModalOpen,
+    commandPaletteOpen,
+    printSheetOpen,
+    flywireDrawerOpen,
+    assistantOpen,
+  } = useTripStore();
 
   const handleNavigateTab = useCallback((tab: AppTab, subTab?: ToolkitSubTab) => {
     setActiveTab(tab);
     if (tab === 'toolkit' && subTab) {
       setToolkitSubTab(subTab);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+    window.scrollTo({ top: 0, behavior: shouldReduceMotion ? 'auto' : 'smooth' });
+  }, [shouldReduceMotion]);
+
+  // Global desktop 1-6 tab shortcuts (ignored in form fields or when any overlay is open)
+  useEffect(() => {
+    if (!user) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        authModalOpen ||
+        commandPaletteOpen ||
+        printSheetOpen ||
+        flywireDrawerOpen ||
+        assistantOpen
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const idx = Number(e.key) - 1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < TAB_SHORTCUT_ORDER.length) {
+        e.preventDefault();
+        handleNavigateTab(TAB_SHORTCUT_ORDER[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    assistantOpen,
+    authModalOpen,
+    commandPaletteOpen,
+    flywireDrawerOpen,
+    handleNavigateTab,
+    printSheetOpen,
+    user,
+  ]);
 
   if (authLoading) {
     return (
@@ -48,10 +109,10 @@ export default function App() {
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={activeTab === 'toolkit' ? `toolkit-${toolkitSubTab}` : activeTab}
-            initial={{ opacity: 0, y: 4 }}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -3 }}
-            transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -3 }}
+            transition={{ duration: shouldReduceMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
             {activeTab === 'overview' && (
               <OverviewDashboard onNavigateTab={handleNavigateTab} />

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   CalendarDays,
   Cloud,
@@ -107,6 +108,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     isOffline,
   } = useTripStore();
 
+  const shouldReduceMotion = useReducedMotion();
   const [now, setNow] = useState<Date>(() => new Date());
 
   useEffect(() => {
@@ -223,13 +225,24 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`w-full min-h-[44px] px-3 rounded-[9px] flex items-center justify-between gap-2 text-[13.5px] transition-colors cursor-pointer ${
+                  className={`relative w-full min-h-[44px] px-3 rounded-[9px] flex items-center justify-between gap-2 text-[13.5px] transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)] font-semibold'
+                      ? 'text-[var(--text-primary)] font-semibold'
                       : 'text-[var(--text-secondary)] font-medium hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
+                  {isActive && (
+                    <motion.span
+                      layoutId="desktop-nav-pill"
+                      transition={
+                        shouldReduceMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 520, damping: 38 }
+                      }
+                      className="absolute inset-0 rounded-[9px] bg-[var(--bg-active)]"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-2.5 min-w-0">
                     <Icon
                       className={`w-[17px] h-[17px] shrink-0 ${
                         isActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
@@ -239,7 +252,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.count !== undefined && (
-                    <span className="font-mono-data text-[11px] text-[var(--text-muted)] shrink-0">
+                    <span className="relative z-10 font-mono-data text-[11px] text-[var(--text-muted)] shrink-0">
                       {item.count}
                     </span>
                   )}
@@ -424,7 +437,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-6 max-w-lg mx-auto px-1 py-1">
+        <div className="grid grid-cols-6 max-w-lg mx-auto px-1 pb-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -435,12 +448,23 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 onClick={() => onSelectTab(item.id)}
                 aria-label={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-[8px] transition-colors cursor-pointer ${
+                className={`relative min-h-[50px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-1 rounded-[8px] transition-colors cursor-pointer ${
                   isActive
-                    ? 'text-[var(--text-primary)] bg-[var(--bg-subtle)] font-semibold'
+                    ? 'text-[var(--text-primary)] font-semibold'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium'
                 }`}
               >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-indicator"
+                    transition={
+                      shouldReduceMotion
+                        ? { duration: 0 }
+                        : { type: 'spring', stiffness: 520, damping: 38 }
+                    }
+                    className="absolute top-0 inset-x-3 h-[2px] rounded-full bg-[var(--text-primary)]"
+                  />
+                )}
                 <Icon className="w-[18px] h-[18px]" strokeWidth={isActive ? 2.1 : 1.75} />
                 <span className="text-[10.5px] leading-none tracking-tight">
                   {item.mobileLabel}

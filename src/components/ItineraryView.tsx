@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  MessageSquare,
   ThermometerSnowflake,
 } from 'lucide-react';
 import {
@@ -108,7 +109,7 @@ function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
 
 export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { dayNotes, pollVotes, fxRate, activeDayId, setActiveDayId } =
+  const { dayNotes, pollVotes, fxRate, activeDayId, setActiveDayId, openAssistant } =
     useTripStore();
 
   const [dayFilter, setDayFilter] = useState<DayFilterId>('all');
@@ -215,6 +216,14 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const visitedCountForDay = selectedDay.freeTimePlan.highlights.filter(
     (_hl, idx) => Boolean(visitedSpots[`${selectedDay.dateIso}::${idx}`])
   ).length;
+
+  const handleAskAiPlanAfternoon = () => {
+    const startFrom = selectedDay.campusDay
+      ? 'Setsunan University (Neyagawa Campus) after classes'
+      : 'Josho Gakuen International House (Noe Station)';
+    const prompt = `Plan a practical afternoon and evening for ${selectedDay.weekday}, ${selectedDay.shortDate} (${selectedDay.title} — ${selectedDay.freeTimePlan.headline} in ${selectedDay.freeTimePlan.area}), starting from ${startFrom}. Include exact train/bus transfers, realistic timing, food stops with prices in Yen and PHP, and the easiest way back to Noe Station.`;
+    openAssistant(prompt);
+  };
 
   const commutePhp = Math.round(selectedDay.commuteCostJpy * fxRate);
   const isCriticalCold = Boolean(
@@ -632,10 +641,13 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                   aria-labelledby="freetime-plan-heading"
                   className="xl:col-span-7 surface-card p-6 space-y-4"
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <p className="text-xs font-medium text-[var(--text-muted)]">
-                        Free-Time Idea · {selectedDay.freeTimePlan.area}
+                        Free-Time Idea · {selectedDay.freeTimePlan.area} ·{' '}
+                        <span className="font-mono-data tabular-nums">
+                          {visitedCountForDay} / {selectedDay.freeTimePlan.highlights.length} visited
+                        </span>
                       </p>
                       <h3
                         id="freetime-plan-heading"
@@ -644,9 +656,14 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                         {selectedDay.freeTimePlan.headline}
                       </h3>
                     </div>
-                    <span className="font-mono-data text-xs font-medium text-[var(--text-muted)] shrink-0 tabular-nums pt-0.5">
-                      {visitedCountForDay} / {selectedDay.freeTimePlan.highlights.length} visited
-                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAskAiPlanAfternoon}
+                      className="btn-ghost shrink-0 -mr-2"
+                    >
+                      <MessageSquare className="w-4 h-4" strokeWidth={1.9} />
+                      <span>Ask AI to plan this afternoon</span>
+                    </button>
                   </div>
 
                   <p className="text-sm text-[var(--text-secondary)] leading-relaxed">

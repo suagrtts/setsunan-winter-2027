@@ -80,11 +80,92 @@ export interface AssistantResponse {
   error?: string;
 }
 
+export type AssistantMode = 'fast' | 'detailed';
+
 export interface AskTripAssistantParams {
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   tripContext: string;
   image?: { base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' };
   activeTab?: AppTab;
+  mode?: AssistantMode;
+}
+
+/**
+ * Unescapes a JSON string value starting right after its opening quote,
+ * safely stopping at an unescaped closing quote OR end-of-input if truncated.
+ */
+function extractJsonStringField(raw: string, fieldName: string): string | null {
+  const regex = new RegExp(`"${fieldName}"\\s*:\\s*"`);
+  const match = regex.exec(raw);
+  if (!match) return null;
+
+  let i = match.index + match[0].length;
+  let out = '';
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '"') break;
+    if (ch === '\\') {
+      if (i + 1 >= raw.length) break;
+      const next = raw[i + 1];
+      if (next === 'n') {
+        out += '\n';
+        i += 2;
+      } else if (next === 'r') {
+        out += '\r';
+        i += 2;
+      } else if (next === 't') {
+        out += '\t';
+        i += 2;
+      } else if (next === '"' || next === '\\' || next === '/') {
+        out += next;
+        i += 2;
+      } else if (next === 'u' && i + 5 < raw.length) {
+        const hex = raw.slice(i + 2, i + 6);
+        const code = parseInt(hex, 16);
+        if (!Number.isNaN(code)) {
+          out += String.fromCharCode(code);
+          i += 6;
+        } else {
+          i += 2;
+        }
+      } else {
+        out += next;
+        i += 2;
+      }
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out.trim();
+}
+
+/**
+ * Defensive client-side safeguard: ensures students NEVER see raw
+ * `{"reply":"...` JSON syntax even if a server reply was truncated mid-stream.
+ */
+export function sanitizeAssistantReply(text: string): string {
+  const trimmed = (text ?? '').trim();
+  if (!trimmed) return '';
+
+  const fenceStripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (fenceStripped.startsWith('{') && /"reply"\s*:/.test(fenceStripped)) {
+    try {
+      const parsed = JSON.parse(fenceStripped) as { reply?: unknown };
+      if (typeof parsed?.reply === 'string' && parsed.reply.trim()) {
+        return parsed.reply.trim();
+      }
+    } catch {
+      const extracted = extractJsonStringField(fenceStripped, 'reply');
+      if (extracted) return extracted;
+    }
+  }
+
+  return trimmed;
 }
 
 /**
@@ -178,6 +259,7 @@ export async function askTripAssistant(
           ? { base64: params.image.base64, mimeType: params.image.mimeType }
           : undefined,
         activeTab: params.activeTab,
+        mode: params.mode ?? 'fast',
       },
     });
 
@@ -228,7 +310,7 @@ export async function askTripAssistant(
 
     return {
       ok: true,
-      reply: data.reply ?? '',
+      reply: sanitizeAssistantReply(data.reply ?? ''),
       actions: Array.isArray(data.actions) ? data.actions : [],
       followUps: Array.isArray(data.followUps) ? data.followUps : [],
       model: data.model ?? 'gemini-helium',

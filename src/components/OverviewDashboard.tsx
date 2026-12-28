@@ -7,6 +7,8 @@ import {
   Check,
   ChevronDown,
   Cloud,
+  CloudRain,
+  CloudSnow,
   Copy,
   CreditCard,
   ExternalLink,
@@ -16,8 +18,10 @@ import {
   Printer,
   RotateCcw,
   Send,
+  Sun,
   TrainFront,
   Wallet,
+  Wind,
   X,
 } from 'lucide-react';
 import {
@@ -105,6 +109,38 @@ function getCountdownParts(nowMs: number): CountdownParts {
     return { days: 0, hours: 0, minutes: 0, seconds: 0, phase: 'active', activeDay };
   }
   return { days: 0, hours: 0, minutes: 0, seconds: 0, phase: 'completed', activeDay: 13 };
+}
+
+function getGreeting(displayName: string, nowMs: number): string {
+  const hour = new Date(nowMs).getHours();
+  const timeWord =
+    hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const clean = displayName.trim();
+  const isGeneric =
+    !clean || /^cit-u\s+(student|delegate)$/i.test(clean) || /^student$/i.test(clean);
+  if (isGeneric) return timeWord;
+  const firstName = clean.split(/\s+/)[0];
+  return `${timeWord}, ${firstName}`;
+}
+
+function WeatherGlyph({ code }: { code: number }) {
+  if (code === 0 || code === 1) {
+    return <Sun className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />;
+  }
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+    return (
+      <CloudSnow className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
+    );
+  }
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) {
+    return (
+      <CloudRain className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />
+    );
+  }
+  if (code === 45 || code === 48) {
+    return <Wind className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />;
+  }
+  return <Cloud className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />;
 }
 
 function shiftHHMM(timeStr: string, deltaMinutes: number): string {
@@ -382,16 +418,29 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     }
   };
 
+  const greeting = useMemo(
+    () => getGreeting(profile.displayName, nowMs),
+    [nowMs, profile.displayName]
+  );
+
+  const weatherBounds = useMemo(() => {
+    if (!liveWeather || liveWeather.daily.length === 0) return { min: 0, max: 12 };
+    const min = Math.min(...liveWeather.daily.map((d) => d.minC));
+    const max = Math.max(...liveWeather.daily.map((d) => d.maxC));
+    return { min, max: max === min ? min + 1 : max };
+  }, [liveWeather]);
+
+  const checklistSectionRef = useRef<HTMLElement | null>(null);
   const flywireIsDone = Boolean(checklistModel.flywireItem?.isDone);
 
   return (
     <div className="space-y-8">
       {/* Row 1: Calm Spacious Hero + Dynamic Up Next */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-7">
-          <div className="space-y-2.5">
+        <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
+          <div className="space-y-2">
             <p className="text-xs font-medium text-[var(--text-muted)]">
-              {PROGRAM_INFO.datesLabel} · Osaka · {PROGRAM_INFO.cituCount} CIT-U students
+              {greeting} · {PROGRAM_INFO.datesLabel} · Osaka
             </p>
             <h1 className="text-2xl sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)]">
               Setsunan University Winter Program 2027
@@ -402,7 +451,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             </p>
           </div>
 
-          <div className="border-y border-[var(--border-subtle)] py-5">
+          <div className="border-y border-[var(--border-subtle)] py-5 space-y-5">
             {countdown.phase === 'upcoming' ? (
               <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)]">
                 {[
@@ -432,6 +481,72 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 <TrainFront className="w-5 h-5 text-[var(--text-muted)]" />
               </div>
             )}
+
+            {/* Monochrome 4-Segment Trip Progress Bar */}
+            <div
+              aria-label="Trip preparation summary"
+              className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-4 border-t border-[var(--border-subtle)]"
+            >
+              {[
+                {
+                  id: 'tasks',
+                  label: 'Tasks',
+                  value: `${checklistModel.doneCount}/${checklistModel.total}`,
+                  pct: checklistModel.pct,
+                  onClick: () =>
+                    checklistSectionRef.current?.scrollIntoView({
+                      behavior: shouldReduceMotion ? 'auto' : 'smooth',
+                      block: 'start',
+                    }),
+                },
+                {
+                  id: 'packing',
+                  label: 'Packing',
+                  value: `${packingStats.packed}/${packingStats.total}`,
+                  pct: packingStats.total
+                    ? Math.round((packingStats.packed / packingStats.total) * 100)
+                    : 0,
+                  onClick: () => onNavigateTab('packing'),
+                },
+                {
+                  id: 'flights',
+                  label: 'Flights',
+                  value: flightEta.hasSavedFlights ? 'Added' : 'Pending',
+                  pct: flightEta.hasSavedFlights ? 100 : 0,
+                  onClick: openFlightConfigurator,
+                },
+                {
+                  id: 'budget',
+                  label: 'Budget',
+                  value:
+                    expenseStats.totalJpy > 0
+                      ? `¥${expenseStats.totalJpy.toLocaleString()}`
+                      : '¥0 spent',
+                  pct: Math.min(100, Math.round((expenseStats.totalJpy / 85000) * 100)),
+                  onClick: () => onNavigateTab('budget'),
+                },
+              ].map((seg) => (
+                <button
+                  key={seg.id}
+                  type="button"
+                  onClick={seg.onClick}
+                  className="min-h-[48px] px-2.5 py-2 rounded-[8px] text-left hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer flex flex-col justify-between gap-2"
+                >
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="text-[11px] text-[var(--text-muted)]">{seg.label}</span>
+                    <span className="font-mono-data text-[11px] font-medium text-[var(--text-primary)] truncate">
+                      {seg.value}
+                    </span>
+                  </div>
+                  <div className="h-[2px] w-full bg-[var(--border-subtle)] overflow-hidden rounded-full">
+                    <div
+                      className="h-full bg-[var(--text-primary)] transition-all duration-200"
+                      style={{ width: `${seg.pct}%` }}
+                    />
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Dynamic Primary CTA (tracks #1 urgent open task) + Always-Reachable Flywire / Schedule link */}
@@ -675,23 +790,47 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   <div className="surface-subtle p-3.5 mt-1 space-y-2.5 text-xs">
                     {liveWeather ? (
                       <>
-                        <div className="text-[var(--text-secondary)]">
+                        <div className="text-[var(--text-secondary)] leading-relaxed">
                           {liveWeather.layeringTip}
                         </div>
-                        <div className="grid grid-cols-5 gap-1.5 pt-1 border-t border-[var(--border-subtle)]">
-                          {liveWeather.daily.map((d) => (
-                            <div key={d.dateIso} className="text-center py-1">
-                              <div className="text-[11px] text-[var(--text-muted)]">
-                                {d.weekday}
+                        <div className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] pt-1">
+                          {liveWeather.daily.map((d) => {
+                            const span = Math.max(1, weatherBounds.max - weatherBounds.min);
+                            const leftPct = Math.max(
+                              0,
+                              Math.round(((d.minC - weatherBounds.min) / span) * 100)
+                            );
+                            const widthPct = Math.max(
+                              12,
+                              Math.round(((d.maxC - d.minC) / span) * 100)
+                            );
+                            return (
+                              <div
+                                key={d.dateIso}
+                                className="grid grid-cols-[40px_22px_28px_1fr_28px] items-center gap-2 py-1.5"
+                              >
+                                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                                  {d.weekday}
+                                </span>
+                                <WeatherGlyph code={d.weatherCode} />
+                                <span className="font-mono-data text-[11px] text-[var(--text-muted)] text-right">
+                                  {d.minC}°
+                                </span>
+                                <div className="h-[4px] rounded-full bg-[var(--border-default)] relative overflow-hidden">
+                                  <div
+                                    className="absolute top-0 bottom-0 rounded-full bg-[var(--text-primary)]"
+                                    style={{
+                                      left: `${leftPct}%`,
+                                      width: `${Math.min(100 - leftPct, widthPct)}%`,
+                                    }}
+                                  />
+                                </div>
+                                <span className="font-mono-data text-[11px] font-semibold text-[var(--text-primary)]">
+                                  {d.maxC}°
+                                </span>
                               </div>
-                              <div className="font-mono-data text-xs font-semibold text-[var(--text-primary)] mt-0.5">
-                                {d.maxC}°
-                              </div>
-                              <div className="font-mono-data text-[10.5px] text-[var(--text-muted)]">
-                                {d.minC}°
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </>
                     ) : (
@@ -709,7 +848,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       </section>
 
       {/* Row 2: Before You Fly — Smart Urgency List + Settling Cross-Off + Collapsible Completed */}
-      <section className="surface-card p-6 sm:p-8">
+      <section ref={checklistSectionRef} className="surface-card p-6 sm:p-8">
         <div className="flex flex-wrap items-baseline justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--text-primary)]">

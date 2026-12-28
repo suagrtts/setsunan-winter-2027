@@ -3,10 +3,18 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowUp,
   Camera,
+  Check,
+  Copy,
   ExternalLink,
   Info,
+  Maximize2,
   MessageSquare,
+  Mic,
+  MicOff,
+  Minimize2,
   RotateCcw,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { AppTab, ToolkitSubTab } from '../data/tripData';
@@ -20,12 +28,27 @@ import {
   type AssistantMessage,
 } from '../lib/tripAssistantApi';
 import { AssistantActionChip } from './assistant/AssistantActionChip';
-import { MessageContent } from './assistant/MessageContent';
+import {
+  MessageContent,
+  unwrapPossiblyMalformedJsonReply,
+} from './assistant/MessageContent';
 import { useJapaneseSpeech } from './toolkit/useJapaneseSpeech';
 
 const CHAT_SESSION_KEY = 'kansai27_assistant_chat_v1';
 const SUPABASE_FUNCTIONS_URL =
   'https://supabase.com/dashboard/project/nkpuuxfgkgjnavzfuyie/functions';
+
+const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+const JAPANESE_PHRASE_EXTRACT_RE =
+  /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF][\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3000-\u303F！？・ー、。]*/g;
+
+type ResponseMode = 'fast' | 'detailed';
+
+const THINKING_PHASES = [
+  'Checking your Osaka schedule…',
+  'Converting Yen & checking weather…',
+  'Writing your answer…',
+];
 
 const STARTER_PROMPTS: Record<AppTab, string[]> = {
   overview: [
@@ -66,8 +89,87 @@ const PHOTO_QUICK_PROMPTS = [
   'Check ingredients / pork',
 ];
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 function makeMessageId(): string {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function createCompactThumbnail(previewUrl?: string): Promise<string | undefined> {
+  if (!previewUrl) return undefined;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('thumb-load-failed'));
+      el.src = previewUrl;
+    });
+    const maxDim = 220;
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width >= height) {
+        height = Math.max(1, Math.round((height * maxDim) / width));
+        width = maxDim;
+      } else {
+        width = Math.max(1, Math.round((width * maxDim) / height));
+        height = maxDim;
+      }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return previewUrl;
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.65);
+  } catch {
+    return previewUrl;
+  }
+}
+
+function extractJapaneseForSpeech(text: string): string {
+  const clean = unwrapPossiblyMalformedJsonReply(text);
+  const matches = clean.match(JAPANESE_PHRASE_EXTRACT_RE);
+  if (!matches || matches.length === 0) return clean;
+  return matches.slice(0, 6).join('。');
 }
 
 function readStoredMessages(): AssistantMessage[] {
@@ -93,10 +195,13 @@ function readStoredMessages(): AssistantMessage[] {
 
 function writeStoredMessages(messages: AssistantMessage[]): void {
   try {
-    // Strip large inline base64 previews so sessionStorage never exceeds quota
+    // Keep only compact thumbnails (<= 35KB) so sessionStorage stays well within quota
     const lean = messages.slice(-24).map((m) => ({
       ...m,
-      imagePreviewUrl: undefined,
+      imagePreviewUrl:
+        m.imagePreviewUrl && m.imagePreviewUrl.length <= 35_000
+          ? m.imagePreviewUrl
+          : undefined,
     }));
     window.sessionStorage.setItem(CHAT_SESSION_KEY, JSON.stringify(lean));
   } catch {
@@ -142,11 +247,20 @@ export function TripAssistantDrawer({
   const [attachedImage, setAttachedImage] = useState<AssistantImageInput | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [thinkingStep, setThinkingStep] = useState(0);
   const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [wideMode, setWideMode] = useState(false);
+  const [responseMode, setResponseMode] = useState<ResponseMode>('fast');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+
+  const [voiceSupported] = useState<boolean>(() => Boolean(getSpeechRecognitionCtor()));
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const voiceBaseTextRef = useRef<string>('');
 
   const openTaskCount = useMemo(
     () => checklist.filter((item) => !item.isDone).length,
@@ -155,24 +269,108 @@ export function TripAssistantDrawer({
 
   const starterPrompts = STARTER_PROMPTS[activeTab] ?? STARTER_PROMPTS.overview;
 
+  const stopVoiceInput = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      recognitionRef.current = null;
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    setListening(false);
+  }, []);
+
+  const toggleVoiceInput = useCallback(() => {
+    if (listening) {
+      stopVoiceInput();
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    try {
+      const rec = new Ctor();
+      rec.lang = 'en-US';
+      rec.continuous = true;
+      rec.interimResults = true;
+      voiceBaseTextRef.current = inputText.trim();
+
+      rec.onresult = (event) => {
+        let transcript = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          transcript += event.results[i][0]?.transcript ?? '';
+        }
+        const prefix = voiceBaseTextRef.current;
+        const combined = prefix ? `${prefix} ${transcript.trim()}` : transcript.trim();
+        setInputText(combined);
+      };
+
+      rec.onerror = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setListening(false);
+      };
+
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+      setListening(false);
+    }
+  }, [inputText, listening, stopVoiceInput]);
+
+  // Clean up voice input when closing drawer or unmounting
+  useEffect(() => {
+    if (!assistantOpen && listening) {
+      stopVoiceInput();
+    }
+  }, [assistantOpen, listening, stopVoiceInput]);
+
+  useEffect(() => {
+    return () => {
+      stopVoiceInput();
+    };
+  }, [stopVoiceInput]);
+
   // Persist conversation cleanly in sessionStorage
   useEffect(() => {
     writeStoredMessages(messages);
   }, [messages]);
 
-  // Escape to close drawer + stop any ongoing speech
+  // Rotate calm thinking indicator while waiting on Gemini
+  useEffect(() => {
+    if (!sending) {
+      setThinkingStep(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setThinkingStep((prev) => (prev + 1) % THINKING_PHASES.length);
+    }, 1700);
+    return () => window.clearInterval(timer);
+  }, [sending]);
+
+  // Escape to close drawer + stop audio/voice
   useEffect(() => {
     if (!assistantOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         speech.stop();
+        stopVoiceInput();
         closeAssistant();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [assistantOpen, closeAssistant, speech]);
+  }, [assistantOpen, closeAssistant, speech, stopVoiceInput]);
 
   // Focus input when opened
   useEffect(() => {
@@ -183,7 +381,7 @@ export function TripAssistantDrawer({
     return () => window.clearTimeout(timer);
   }, [assistantOpen]);
 
-  // Scroll to bottom when new messages or loading state arrive
+  // Scroll to bottom when messages or loading state change
   useEffect(() => {
     if (!assistantOpen) return;
     scrollEndRef.current?.scrollIntoView({
@@ -195,6 +393,8 @@ export function TripAssistantDrawer({
   const sendMessage = useCallback(
     async (overrideText?: string) => {
       if (sending) return;
+      stopVoiceInput();
+
       const textToSend = (overrideText ?? inputText).trim();
       const imageToSend = attachedImage;
 
@@ -203,12 +403,16 @@ export function TripAssistantDrawer({
       const userPrompt =
         textToSend || 'Translate this photo clearly with prices in Yen and Pesos.';
 
+      const compactThumb = imageToSend?.previewUrl
+        ? await createCompactThumbnail(imageToSend.previewUrl)
+        : undefined;
+
       const userMsg: AssistantMessage = {
         id: makeMessageId(),
         role: 'user',
         text: userPrompt,
         createdAt: new Date().toISOString(),
-        imagePreviewUrl: imageToSend?.previewUrl,
+        imagePreviewUrl: compactThumb ?? imageToSend?.previewUrl,
       };
 
       const nextHistory = [...messages, userMsg];
@@ -240,6 +444,7 @@ export function TripAssistantDrawer({
           ? { base64: imageToSend.base64, mimeType: imageToSend.mimeType }
           : undefined,
         activeTab,
+        mode: responseMode,
       });
 
       setSending(false);
@@ -254,10 +459,14 @@ export function TripAssistantDrawer({
         return;
       }
 
+      const cleanReply = unwrapPossiblyMalformedJsonReply(
+        res.reply || 'Done — let me know if you need anything else for Osaka.'
+      );
+
       const assistantMsg: AssistantMessage = {
         id: makeMessageId(),
         role: 'assistant',
-        text: res.reply || 'Done — let me know if you need anything else for Osaka.',
+        text: cleanReply,
         createdAt: new Date().toISOString(),
         actions: res.actions && res.actions.length > 0 ? res.actions : undefined,
         followUps: res.followUps && res.followUps.length > 0 ? res.followUps : undefined,
@@ -281,11 +490,13 @@ export function TripAssistantDrawer({
       packingItems,
       pollVotes,
       profile,
+      responseMode,
       sending,
+      stopVoiceInput,
     ]
   );
 
-  // Consume prefill prompt from Cmd+K or other triggers
+  // Consume prefill prompt from Cmd+K or contextual Ask AI buttons
   useEffect(() => {
     if (!assistantOpen || !assistantPrefill) return;
     const prefill = assistantPrefill.trim();
@@ -310,8 +521,34 @@ export function TripAssistantDrawer({
     }
   };
 
+  const handleCopyReply = async (msgId: string, rawText: string) => {
+    const cleanText = unwrapPossiblyMalformedJsonReply(rawText);
+    try {
+      await navigator.clipboard.writeText(cleanText);
+    } catch {
+      try {
+        const el = document.createElement('textarea');
+        el.value = cleanText;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // ignore clipboard denial
+      }
+    }
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => {
+      setCopiedMsgId((curr) => (curr === msgId ? null : curr));
+    }, 1600);
+  };
+
   const handleNewChat = () => {
     speech.stop();
+    stopVoiceInput();
     setMessages([]);
     setNotice(null);
     setAttachedImage(null);
@@ -322,6 +559,12 @@ export function TripAssistantDrawer({
       // ignore
     }
     inputRef.current?.focus();
+  };
+
+  const handleClose = () => {
+    speech.stop();
+    stopVoiceInput();
+    closeAssistant();
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -357,10 +600,7 @@ export function TripAssistantDrawer({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
-          onClick={() => {
-            speech.stop();
-            closeAssistant();
-          }}
+          onClick={handleClose}
           className="fixed inset-0 z-50 bg-black/50 flex justify-end"
         >
           <motion.aside
@@ -369,7 +609,9 @@ export function TripAssistantDrawer({
             exit={prefersReduced ? { opacity: 0 } : { x: 28, opacity: 0 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg h-[100dvh] bg-[var(--bg-elevated)] border-l border-[var(--border-default)] flex flex-col overflow-hidden"
+            className={`w-full ${
+              wideMode ? 'max-w-3xl' : 'max-w-lg'
+            } h-[100dvh] bg-[var(--bg-elevated)] border-l border-[var(--border-default)] flex flex-col overflow-hidden transition-[max-width] duration-200 ease-out`}
             style={{ boxShadow: 'var(--shadow-modal)' }}
           >
             {/* Header */}
@@ -397,12 +639,25 @@ export function TripAssistantDrawer({
                     </button>
                   )}
 
+                  {/* Desktop Expandable Wide Mode Toggle */}
                   <button
                     type="button"
-                    onClick={() => {
-                      speech.stop();
-                      closeAssistant();
-                    }}
+                    onClick={() => setWideMode((w) => !w)}
+                    aria-pressed={wideMode}
+                    aria-label={wideMode ? 'Switch to side panel' : 'Expand to wide view'}
+                    title={wideMode ? 'Side panel' : 'Wide view'}
+                    className="hidden md:inline-flex min-h-[44px] min-w-[44px] rounded-[8px] items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                  >
+                    {wideMode ? (
+                      <Minimize2 className="w-4 h-4" strokeWidth={1.9} />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" strokeWidth={1.9} />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleClose}
                     aria-label="Close Trip Assistant"
                     className="min-h-[44px] min-w-[44px] rounded-[8px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
                   >
@@ -465,9 +720,16 @@ export function TripAssistantDrawer({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   {messages.map((msg) => {
                     const isUser = msg.role === 'user';
+                    const cleanText = isUser
+                      ? msg.text
+                      : unwrapPossiblyMalformedJsonReply(msg.text);
+                    const hasJapanese = !isUser && JAPANESE_CHAR_RE.test(cleanText);
+                    const speechKey = `reply-jp-${msg.id}`;
+                    const isSpeakingReply = speech.speakingId === speechKey;
+                    const isCopied = copiedMsgId === msg.id;
                     const showFollowUps =
                       !isUser &&
                       msg.id === latestAssistantId &&
@@ -500,16 +762,71 @@ export function TripAssistantDrawer({
                             <img
                               src={msg.imagePreviewUrl}
                               alt="Uploaded trip photo"
-                              className="w-40 max-h-40 object-cover rounded-[8px] mb-2 border border-black/10"
+                              className="w-40 max-h-40 object-cover rounded-[8px] mb-2 border border-black/15"
                             />
                           )}
 
                           {isUser ? (
                             <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                           ) : (
-                            <MessageContent content={msg.text} />
+                            <MessageContent content={cleanText} />
                           )}
                         </div>
+
+                        {/* Per-Message Utility Strip (Copy + Speak Japanese when applicable) */}
+                        {!isUser && (
+                          <div className="flex flex-wrap items-center gap-1 -mt-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyReply(msg.id, cleanText)}
+                              className="btn-ghost !text-xs !px-2.5"
+                              aria-label="Copy assistant reply"
+                            >
+                              {isCopied ? (
+                                <>
+                                  <Check
+                                    className="w-3.5 h-3.5"
+                                    strokeWidth={2.3}
+                                    style={{ color: 'var(--accent-done)' }}
+                                  />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" strokeWidth={1.9} />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+
+                            {hasJapanese && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  speech.speak(
+                                    speechKey,
+                                    extractJapaneseForSpeech(cleanText),
+                                    0.92
+                                  )
+                                }
+                                className="btn-ghost !text-xs !px-2.5"
+                                aria-label="Speak Japanese phrases from reply"
+                              >
+                                {isSpeakingReply ? (
+                                  <>
+                                    <VolumeX className="w-3.5 h-3.5" strokeWidth={1.9} />
+                                    <span>Stop Japanese</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3.5 h-3.5" strokeWidth={1.9} />
+                                    <span>Speak Japanese</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                         {/* 1-Tap Executable App Actions */}
                         {!isUser && msg.actions && msg.actions.length > 0 && (
@@ -548,20 +865,25 @@ export function TripAssistantDrawer({
                 </div>
               )}
 
-              {/* Loading Skeleton State */}
+              {/* Calm Rotating Thinking Indicator + Structured Skeleton */}
               {sending && (
                 <div
                   aria-live="polite"
                   aria-label="Trip Assistant is replying"
-                  className="surface-subtle p-4 space-y-2.5 max-w-[88%]"
+                  className="surface-subtle p-4 space-y-3 max-w-[90%]"
                 >
-                  <div className="h-3 w-2/3 rounded bg-[var(--bg-active)] animate-pulse" />
-                  <div className="h-3 w-full rounded bg-[var(--bg-active)] animate-pulse" />
-                  <div className="h-3 w-1/2 rounded bg-[var(--bg-active)] animate-pulse" />
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    {THINKING_PHASES[thinkingStep]}
+                  </p>
+                  <div className="space-y-2">
+                    <div className="h-2.5 w-3/4 rounded bg-[var(--bg-active)] animate-pulse" />
+                    <div className="h-2.5 w-full rounded bg-[var(--bg-active)] animate-pulse" />
+                    <div className="h-2.5 w-1/2 rounded bg-[var(--bg-active)] animate-pulse" />
+                  </div>
                 </div>
               )}
 
-              {/* Graceful Setup / Offline / Error Notice (Calm Monochrome Card) */}
+              {/* Graceful Setup / Offline / Error Notice */}
               {notice && (
                 <div
                   role="status"
@@ -598,7 +920,10 @@ export function TripAssistantDrawer({
                         className="btn-secondary !text-xs !px-3"
                       >
                         <span>Open Supabase Edge Functions</span>
-                        <ExternalLink className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.9} />
+                        <ExternalLink
+                          className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                          strokeWidth={1.9}
+                        />
                       </a>
                     </div>
                   )}
@@ -610,6 +935,63 @@ export function TripAssistantDrawer({
 
             {/* Footer Input Composer */}
             <footer className="p-4 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 space-y-2.5">
+              {/* Composer Toolbar: Fast / Detailed Toggle + Live Voice Status */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  className="inline-flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-0.5"
+                  role="group"
+                  aria-label="Response depth"
+                >
+                  {(
+                    [
+                      { key: 'fast', label: 'Fast' },
+                      { key: 'detailed', label: 'Detailed' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = responseMode === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setResponseMode(opt.key)}
+                        aria-pressed={active}
+                        className="min-h-[44px] px-3 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                        style={
+                          active
+                            ? {
+                                backgroundColor: 'var(--bg-surface)',
+                                color: 'var(--text-primary)',
+                              }
+                            : { color: 'var(--text-muted)' }
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {listening ? (
+                  <button
+                    type="button"
+                    onClick={stopVoiceInput}
+                    className="min-h-[44px] px-3 rounded-[8px] bg-[var(--bg-active)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full bg-[var(--text-primary)] animate-pulse"
+                      aria-hidden="true"
+                    />
+                    <span>Listening… tap to stop</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-[var(--text-muted)]">
+                    {responseMode === 'fast'
+                      ? 'Quick 1–2s answers'
+                      : 'Longer step-by-step plans'}
+                  </span>
+                )}
+              </div>
+
               {/* Attached Photo Thumbnail + 3 Quick Photo Prompt Chips */}
               {attachedImage && (
                 <div className="space-y-2">
@@ -686,6 +1068,37 @@ export function TripAssistantDrawer({
                   <Camera className="w-4 h-4" strokeWidth={1.9} />
                 </button>
 
+                {voiceSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleVoiceInput}
+                    disabled={sending}
+                    aria-pressed={listening}
+                    aria-label={listening ? 'Stop voice input' : 'Start voice input'}
+                    title={listening ? 'Stop voice input' : 'Speak your question'}
+                    className="min-h-[44px] min-w-[44px] rounded-[10px] border flex items-center justify-center transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                    style={
+                      listening
+                        ? {
+                            backgroundColor: 'var(--ink-solid-bg)',
+                            borderColor: 'var(--ink-solid-bg)',
+                            color: 'var(--ink-solid-fg)',
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-default)',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    {listening ? (
+                      <MicOff className="w-4 h-4" strokeWidth={1.9} />
+                    ) : (
+                      <Mic className="w-4 h-4" strokeWidth={1.9} />
+                    )}
+                  </button>
+                )}
+
                 <div className="flex-1 min-w-0">
                   <label htmlFor="trip-assistant-input" className="sr-only">
                     Ask the Trip Assistant
@@ -701,7 +1114,9 @@ export function TripAssistantDrawer({
                     placeholder={
                       isOffline
                         ? 'Reconnect to ask the Trip Assistant…'
-                        : 'Ask about trains, Yen prices, schedule, or photos…'
+                        : listening
+                          ? 'Speak now…'
+                          : 'Ask about trains, Yen prices, schedule, or photos…'
                     }
                     className="input-field resize-none py-2.5 max-h-28 leading-snug"
                   />
