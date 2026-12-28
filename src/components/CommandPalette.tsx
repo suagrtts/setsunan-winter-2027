@@ -1,14 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  Camera,
+  Coins,
   CreditCard,
   Languages,
   LogOut,
   MapPin,
   MessageSquare,
   Moon,
+  Navigation,
   Printer,
   Search,
+  Signpost,
   Sun,
   TrainFront,
   Volume2,
@@ -37,7 +41,7 @@ interface PaletteItem {
   meta?: string;
   searchText: string;
   speakJp?: string;
-  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant';
+  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant' | 'home_gps' | 'signage' | 'coins' | 'camera';
   onSelect: () => void;
 }
 
@@ -67,6 +71,8 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     openFlywireDrawer,
     openPrintSheet,
     openAssistant,
+    openGetMeHome,
+    openCheckpointDeck,
     theme,
     toggleTheme,
     signOut,
@@ -111,6 +117,61 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const actions: PaletteItem[] = [
+      {
+        id: 'act-get-home',
+        group: 'Quick Actions',
+        title: 'Get Me Back to Noe Dorm NOW (GPS & Last Train)',
+        subtitle: 'Live last-train countdown, GPS route home, and Osaka Taxi Rescue card',
+        meta: 'GPS',
+        searchText: 'get me home gps lost last train shuden taxi rescue noe dorm night back',
+        icon: 'home_gps',
+        onSelect: () => {
+          closeCommandPalette();
+          openGetMeHome();
+        },
+      },
+      {
+        id: 'act-checkpoints',
+        group: 'Quick Actions',
+        title: 'Match-Your-Eyes Station Checkpoint Guide',
+        subtitle: 'Offline Japanese signage cards for KIX → Dorm & Dorm → Setsunan',
+        meta: 'Signs',
+        searchText: 'station checkpoint signage kix cars 1-4 keihan local bus stop 3 neyagawashi offline guide',
+        icon: 'signage',
+        onSelect: () => {
+          closeCommandPalette();
+          openCheckpointDeck();
+        },
+      },
+      {
+        id: 'act-coins',
+        group: 'Quick Actions',
+        title: 'Japanese Coin-Clearer Helper',
+        subtitle: 'Visual ¥1–¥500 coin guide, smart change calculator, and register speed drill',
+        meta: 'Coins',
+        searchText: 'coins yen 1 5 10 50 100 500 change clearer register cashier conbini',
+        icon: 'coins',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('toolkit', 'toolkit');
+        },
+      },
+      {
+        id: 'act-camera-lens',
+        group: 'Quick Actions',
+        title: 'Decode Dorm Washer / Trash / Food Label (Camera AI)',
+        subtitle: 'Snap a photo of appliances, Osaka trash marks, pork/allergens, or medicine boxes',
+        meta: 'Lens',
+        searchText: 'decode washer dryer ac remote trash bin pork allergen food label medicine camera lens ai photo',
+        icon: 'camera',
+        onSelect: () => {
+          closeCommandPalette();
+          openAssistant(
+            'Decode the Japanese buttons on this dorm washing machine, dryer, or AC/heater remote. Tell me which buttons to press and which to avoid.',
+            'appliance'
+          );
+        },
+      },
       {
         id: 'act-ai',
         group: 'Quick Actions',
@@ -255,7 +316,9 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     closeCommandPalette,
     onNavigateTab,
     openAssistant,
+    openCheckpointDeck,
     openFlywireDrawer,
+    openGetMeHome,
     openPrintSheet,
     setActiveDayId,
     signOut,
@@ -383,6 +446,14 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         return <LogOut className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       case 'assistant':
         return <MessageSquare className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'home_gps':
+        return <Navigation className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'signage':
+        return <Signpost className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'coins':
+        return <Coins className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'camera':
+        return <Camera className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       default:
         return <CreditCard className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
     }

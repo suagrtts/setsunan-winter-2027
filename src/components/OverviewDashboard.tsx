@@ -15,6 +15,7 @@ import {
   Luggage,
   MapPin,
   MessageSquare,
+  Navigation,
   PlaneLanding,
   PlaneTakeoff,
   Printer,
@@ -35,6 +36,7 @@ import {
   type ToolkitSubTab,
 } from '../data/tripData';
 import { useTripStore, type ChecklistStateItem } from '../lib/store';
+import { getAmbientContext, type AmbientActionKind } from '../lib/ambientContext';
 
 interface OverviewDashboardProps {
   onNavigateTab: (tab: AppTab, subTab?: ToolkitSubTab) => void;
@@ -258,6 +260,8 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     setActiveDayId,
     simulatedOsakaDay,
     setSimulatedOsakaDay,
+    openGetMeHome,
+    openCheckpointDeck,
   } = useTripStore();
 
   const shouldReduceMotion = useReducedMotion();
@@ -318,6 +322,33 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
   const isPreviewingOsaka = Boolean(simulatedOsakaDay);
   const inOsakaMode = Boolean(osakaModeDay);
+
+  const ambient = useMemo(
+    () =>
+      getAmbientContext({
+        now: new Date(nowMs),
+        liveWeather,
+        simulatedOsakaDay,
+        checklist,
+        hasFlights: Boolean(profile.arrivalFlight.trim() || profile.departureFlight.trim()),
+      }),
+    [checklist, liveWeather, nowMs, profile.arrivalFlight, profile.departureFlight, simulatedOsakaDay]
+  );
+
+  const handleAmbientAction = (kind?: AmbientActionKind) => {
+    if (!kind) return;
+    if (kind === 'get_me_home') openGetMeHome();
+    else if (kind === 'lens_train') openCheckpointDeck();
+    else if (kind === 'transit') onNavigateTab('transit');
+    else if (kind === 'itinerary') onNavigateTab('itinerary');
+    else if (kind === 'packing') onNavigateTab('packing');
+    else if (kind === 'checklist') {
+      checklistSectionRef.current?.scrollIntoView({
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+  };
 
   const handleTaskToggle = useCallback(
     (item: ChecklistStateItem) => {
@@ -608,6 +639,30 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                   </div>
                 )}
 
+                {/* Live Right-Now-In-Osaka Ambient Strip (pure monochrome, zero clutter) */}
+                <div className="rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)]/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-mono-data text-[11px] text-[var(--text-muted)]">
+                      Right Now in Osaka · {ambient.badge}
+                    </div>
+                    <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug">
+                      {ambient.headline}
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {ambient.detail}
+                    </p>
+                  </div>
+                  {ambient.actionLabel && ambient.actionKind && (
+                    <button
+                      type="button"
+                      onClick={() => handleAmbientAction(ambient.actionKind)}
+                      className="btn-secondary min-h-[44px] px-3 text-xs shrink-0 self-start sm:self-center"
+                    >
+                      {ambient.actionLabel}
+                    </button>
+                  )}
+                </div>
+
                 {/* Live On-The-Ground Morning / Class / Afternoon Strip */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="surface-subtle p-3.5">
@@ -742,6 +797,14 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 >
                   <MessageSquare className="w-4 h-4" />
                   Ask AI about today
+                </button>
+                <button
+                  type="button"
+                  onClick={openGetMeHome}
+                  className="btn-secondary"
+                >
+                  <Navigation className="w-4 h-4" />
+                  Get Me Home
                 </button>
                 <button
                   type="button"

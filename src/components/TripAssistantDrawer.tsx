@@ -26,7 +26,7 @@ import {
   formatRecordingDuration,
   type RecordedWavResult,
 } from '../lib/audioRecorder';
-import { useTripStore } from '../lib/store';
+import { useTripStore, type AssistantIntent } from '../lib/store';
 import { buildTripAiContext } from '../lib/tripAiContext';
 import {
   compressImageForAi,
@@ -36,6 +36,7 @@ import {
   type AssistantImageInput,
   type AssistantMessage,
   type AssistantMode,
+  type AssistantVisionLens,
   type AssistantVoiceIntent,
 } from '../lib/tripAssistantApi';
 import { AssistantActionChip } from './assistant/AssistantActionChip';
@@ -94,11 +95,91 @@ const STARTER_PROMPTS: Record<AppTab, string[]> = {
   ],
 };
 
-const PHOTO_QUICK_PROMPTS = [
-  'Translate menu & prices (₱)',
-  'Explain signs / buttons',
-  'Check ingredients / pork',
+interface VisionLensOption {
+  lens: AssistantVisionLens;
+  label: string;
+  bannerTitle: string;
+  bannerHint: string;
+  defaultPrompt: string;
+}
+
+const VISION_LENS_OPTIONS: VisionLensOption[] = [
+  {
+    lens: 'default',
+    label: 'Menu & Prices',
+    bannerTitle: 'Menu & Receipt Photo Lens',
+    bannerHint: 'Upload or snap a Japanese menu or receipt for Yen & Peso prices',
+    defaultPrompt: 'Translate this photo clearly with prices in Yen and Pesos.',
+  },
+  {
+    lens: 'appliance',
+    label: 'Washer / AC',
+    bannerTitle: 'Washer / AC Remote Lens',
+    bannerHint: 'Snap dorm washer, dryer, AC remote, or toilet panel buttons to decode them',
+    defaultPrompt:
+      'Decode the Japanese buttons on this dorm washing machine, dryer, or AC/heater remote. Tell me which buttons to press and which to avoid.',
+  },
+  {
+    lens: 'trash',
+    label: 'Trash Bin',
+    bannerTitle: 'Osaka Trash Sorter Lens',
+    bannerHint: 'Snap packaging or recycling marks to see the right Osaka bin & prep steps',
+    defaultPrompt:
+      'Which Osaka dorm trash bin does this item go in, and how should I prep the cap/label?',
+  },
+  {
+    lens: 'food_label',
+    label: 'Pork / Allergen',
+    bannerTitle: 'Pork & Allergen Check Lens',
+    bannerHint: 'Snap Japanese ingredients to check for pork, gelatin, alcohol & allergens',
+    defaultPrompt:
+      'Check this Japanese food label for pork, pork extract, gelatin, alcohol, and major allergens.',
+  },
+  {
+    lens: 'meds',
+    label: 'Meds',
+    bannerTitle: 'Drugstore & Medicine Lens',
+    bannerHint: 'Snap a Japanese medicine box for dosage, drowsiness & banned ingredient checks',
+    defaultPrompt:
+      'Translate this Japanese medicine box: what it treats, adult dosage, and check for drowsiness or banned ingredients.',
+  },
+  {
+    lens: 'train_sign',
+    label: 'Train Sign',
+    bannerTitle: 'Train & Bus Sign Checker',
+    bannerHint: 'Snap a platform display or bus sign to verify YES to board or WAIT',
+    defaultPrompt:
+      'Look at this Osaka station board or bus sign. Tell me YES to board or WAIT if it skips Noe or goes the wrong way.',
+  },
 ];
+
+function isPhotoIntent(intent: AssistantIntent | null): boolean {
+  return (
+    intent === 'receipt' ||
+    intent === 'appliance' ||
+    intent === 'trash' ||
+    intent === 'food_label' ||
+    intent === 'meds' ||
+    intent === 'train_sign'
+  );
+}
+
+function intentToVisionLens(intent: AssistantIntent | null): AssistantVisionLens {
+  if (
+    intent === 'appliance' ||
+    intent === 'trash' ||
+    intent === 'food_label' ||
+    intent === 'meds' ||
+    intent === 'train_sign'
+  ) {
+    return intent;
+  }
+  return 'default';
+}
+
+function getLensOption(lens: AssistantVisionLens): VisionLensOption {
+  return VISION_LENS_OPTIONS.find((o) => o.lens === lens) ?? VISION_LENS_OPTIONS[0];
+}
 
 function makeMessageId(): string {
   return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -194,6 +275,7 @@ interface SendPayloadOptions {
   overrideText?: string;
   audio?: RecordedWavResult;
   voiceIntent?: AssistantVoiceIntent;
+  visionLens?: AssistantVisionLens;
   baseHistory?: AssistantMessage[];
 }
 
@@ -238,6 +320,7 @@ export function TripAssistantDrawer({
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [wideMode, setWideMode] = useState(false);
   const [responseMode, setResponseMode] = useState<AssistantMode>('fast');
+  const [activeVisionLens, setActiveVisionLens] = useState<AssistantVisionLens>('default');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   // Real universal Web Audio WAV recorder state
@@ -362,6 +445,14 @@ export function TripAssistantDrawer({
     streamingHasText,
   ]);
 
+  // Sync activeVisionLens whenever drawer opens with a specific camera lens intent
+  useEffect(() => {
+    if (!assistantOpen) return;
+    if (assistantIntent) {
+      setActiveVisionLens(intentToVisionLens(assistantIntent));
+    }
+  }, [assistantIntent, assistantOpen]);
+
   const sendMessage = useCallback(
     async (opts: SendPayloadOptions = {}) => {
       if (sending) return;
@@ -370,6 +461,7 @@ export function TripAssistantDrawer({
       const imageToSend = opts.baseHistory ? null : attachedImage;
       const audioToSend = opts.audio ?? null;
       const voiceIntent = opts.voiceIntent;
+      const lensToSend = opts.visionLens ?? activeVisionLens;
 
       if (!textToSend && !imageToSend && !audioToSend) return;
 
@@ -383,7 +475,7 @@ export function TripAssistantDrawer({
             ? voiceIntent === 'interpret_jp'
               ? 'Listen to this Japanese audio, translate what they said clearly, and suggest 1–2 polite Japanese replies.'
               : 'Listen to my voice question and answer clearly.'
-            : 'Translate this photo clearly with prices in Yen and Pesos.';
+            : getLensOption(lensToSend).defaultPrompt;
 
         const compactThumb = imageToSend?.previewUrl
           ? await createCompactThumbnail(imageToSend.previewUrl)
@@ -438,6 +530,7 @@ export function TripAssistantDrawer({
         image: imageToSend
           ? { base64: imageToSend.base64, mimeType: imageToSend.mimeType }
           : undefined,
+        visionLens: imageToSend || lensToSend !== 'default' ? lensToSend : undefined,
         audio: audioToSend
           ? { base64: audioToSend.base64, mimeType: audioToSend.mimeType }
           : undefined,
@@ -568,6 +661,7 @@ export function TripAssistantDrawer({
     [
       activeDayId,
       activeTab,
+      activeVisionLens,
       attachedImage,
       checklist,
       dayNotes,
@@ -648,13 +742,13 @@ export function TripAssistantDrawer({
     void sendMessage({ audio: wav, voiceIntent: intent });
   }, [recordingIntent, sendMessage]);
 
-  // Consume prefill prompt cleanly (if opened for 'receipt', prefill textarea so user can attach receipt photo first!)
+  // Consume prefill prompt cleanly (for photo lens intents, prefill input so user can snap/upload photo first!)
   useEffect(() => {
     if (!assistantOpen || !assistantPrefill) return;
     const prefill = assistantPrefill.trim();
     clearAssistantPrefill();
     if (!prefill) return;
-    if (assistantIntent === 'receipt') {
+    if (isPhotoIntent(assistantIntent)) {
       setInputText(prefill);
       return;
     }
@@ -787,6 +881,7 @@ export function TripAssistantDrawer({
     setNotice(null);
     setAttachedImage(null);
     setComposerError(null);
+    setActiveVisionLens('default');
     clearAssistantIntent();
     try {
       window.sessionStorage.removeItem(CHAT_SESSION_KEY);
@@ -945,30 +1040,43 @@ export function TripAssistantDrawer({
               </div>
             </header>
 
-            {/* Intent Banner (Receipt Scanner or Live Japanese Interpreter) */}
-            {(assistantIntent === 'receipt' || assistantIntent === 'interpret_jp') && (
-              <div className="px-5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] flex items-center justify-between gap-3 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0 text-xs text-[var(--text-secondary)]">
+            {/* Intent Banner (Camera Vision Lenses, Receipt Scanner, or Live Japanese Interpreter) */}
+            {(isPhotoIntent(assistantIntent) || assistantIntent === 'interpret_jp') && (
+              <div className="px-5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1 text-xs text-[var(--text-secondary)]">
                   {assistantIntent === 'receipt' ? (
                     <Receipt className="w-4 h-4 shrink-0 text-[var(--text-primary)]" strokeWidth={1.9} />
-                  ) : (
+                  ) : assistantIntent === 'interpret_jp' ? (
                     <Languages className="w-4 h-4 shrink-0 text-[var(--text-primary)]" strokeWidth={1.9} />
+                  ) : (
+                    <Camera className="w-4 h-4 shrink-0 text-[var(--text-primary)]" strokeWidth={1.9} />
                   )}
-                  <span className="truncate">
-                    {assistantIntent === 'receipt'
-                      ? 'Upload or snap a Japanese receipt to read items & log to Expenses'
-                      : 'Tap JP Listen below to record spoken Japanese & get instant replies'}
-                  </span>
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[var(--text-primary)] truncate">
+                      {assistantIntent === 'receipt'
+                        ? 'Receipt Scanner'
+                        : assistantIntent === 'interpret_jp'
+                          ? 'Live Japanese Interpreter'
+                          : getLensOption(activeVisionLens).bannerTitle}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate">
+                      {assistantIntent === 'receipt'
+                        ? 'Upload or snap a Japanese receipt to read items & log to Expenses'
+                        : assistantIntent === 'interpret_jp'
+                          ? 'Tap JP Listen below to record spoken Japanese & get instant replies'
+                          : getLensOption(activeVisionLens).bannerHint}
+                    </p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  {assistantIntent === 'receipt' && (
+                  {isPhotoIntent(assistantIntent) && (
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       className="btn-secondary !text-xs !px-3"
                     >
                       <Camera className="w-3.5 h-3.5" strokeWidth={1.9} />
-                      <span>Upload photo</span>
+                      <span>Take / Upload Photo</span>
                     </button>
                   )}
                   {assistantIntent === 'interpret_jp' && !isRecording && (
@@ -983,8 +1091,11 @@ export function TripAssistantDrawer({
                   )}
                   <button
                     type="button"
-                    onClick={clearAssistantIntent}
-                    aria-label="Dismiss tip"
+                    onClick={() => {
+                      clearAssistantIntent();
+                      setActiveVisionLens('default');
+                    }}
+                    aria-label="Dismiss active lens"
                     className="min-h-[44px] min-w-[44px] rounded-[8px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={2} />
@@ -1315,7 +1426,7 @@ export function TripAssistantDrawer({
                 </div>
               )}
 
-              {/* Attached Photo Thumbnail + 3 Quick Photo Prompt Chips */}
+              {/* Attached Photo Thumbnail + 6 Monochrome Vision Lens Chips */}
               {attachedImage && !isRecording && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-3 surface-subtle p-2">
@@ -1328,10 +1439,10 @@ export function TripAssistantDrawer({
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                        Photo ready to translate
+                        Photo ready · {getLensOption(activeVisionLens).label}
                       </p>
                       <p className="text-xs text-[var(--text-muted)]">
-                        Pick a quick action or type a question
+                        Choose a lens below, then tap Send
                       </p>
                     </div>
                     <button
@@ -1344,27 +1455,49 @@ export function TripAssistantDrawer({
                     </button>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {PHOTO_QUICK_PROMPTS.map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        disabled={sending}
-                        onClick={() => void sendMessage({ overrideText: chip })}
-                        className="min-h-[44px] px-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-active)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {chip}
-                      </button>
-                    ))}
+                  <div
+                    className="flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label="Choose photo decoder lens"
+                  >
+                    {VISION_LENS_OPTIONS.map((opt) => {
+                      const active = activeVisionLens === opt.lens;
+                      return (
+                        <button
+                          key={opt.lens}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => setActiveVisionLens(opt.lens)}
+                          aria-pressed={active}
+                          className="min-h-[44px] px-3 rounded-[8px] border text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: 'var(--bg-active)',
+                                  borderColor: 'var(--border-strong)',
+                                  color: 'var(--text-primary)',
+                                }
+                              : {
+                                  backgroundColor: 'var(--bg-subtle)',
+                                  borderColor: 'var(--border-default)',
+                                  color: 'var(--text-secondary)',
+                                }
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              {/* Hidden Photo File Input */}
+              {/* Hidden Photo File Input (mobile rear camera + desktop file picker) */}
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
+                capture="environment"
                 onChange={(e) => void handleImageSelect(e)}
                 className="sr-only"
                 aria-label="Attach photo to translate"

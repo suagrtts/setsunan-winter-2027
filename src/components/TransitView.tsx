@@ -6,7 +6,9 @@ import {
   ChevronDown,
   ExternalLink,
   Info,
+  LocateFixed,
   Maximize2,
+  Signpost,
 } from 'lucide-react';
 import {
   ARRIVAL_ROUTE_STEPS,
@@ -131,7 +133,7 @@ function RailwayStepTimeline({ steps }: { steps: TransitStep[] }) {
 
 export function TransitView() {
   const prefersReducedMotion = useReducedMotion();
-  const { fxRate } = useTripStore();
+  const { fxRate, openGetMeHome, openCheckpointDeck } = useTripStore();
 
   const [activeTab, setActiveTab] = useState<RouteTab>('arrival');
   const [areaFilter, setAreaFilter] = useState<AreaFilter>('All');
@@ -153,14 +155,35 @@ export function TransitView() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
-          Trains & Directions
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Airport steps, daily dorm-to-school timing, places to visit, and Japanese addresses to show drivers.
-        </p>
+      {/* Page Header + Survival Action Row */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
+            Trains & Directions
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Airport steps, daily dorm-to-school timing, places to visit, and Japanese addresses to show drivers.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openGetMeHome}
+            className="btn-primary"
+          >
+            <LocateFixed className="w-4 h-4" strokeWidth={1.9} />
+            <span>Get Me Home (GPS & Last Train)</span>
+          </button>
+          <button
+            type="button"
+            onClick={openCheckpointDeck}
+            className="btn-secondary"
+          >
+            <Signpost className="w-4 h-4" strokeWidth={1.9} />
+            <span>Station Sign Guide (Offline)</span>
+          </button>
+        </div>
       </div>
 
       {/* Interactive SVG Kansai Rail & Commute Map */}

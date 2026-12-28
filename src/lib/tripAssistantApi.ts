@@ -22,6 +22,13 @@ export interface AssistantAudioInput {
 }
 
 export type AssistantVoiceIntent = 'ask' | 'interpret_jp';
+export type AssistantVisionLens =
+  | 'default'
+  | 'appliance'
+  | 'trash'
+  | 'food_label'
+  | 'meds'
+  | 'train_sign';
 
 export type AssistantAction =
   | {
@@ -104,6 +111,7 @@ export interface AskTripAssistantParams {
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   tripContext: string;
   image?: { base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' };
+  visionLens?: AssistantVisionLens;
   audio?: { base64: string; mimeType: AssistantAudioMimeType };
   voiceIntent?: AssistantVoiceIntent;
   activeTab?: AppTab;
@@ -293,6 +301,7 @@ export async function askTripAssistant(
         image: params.image
           ? { base64: params.image.base64, mimeType: params.image.mimeType }
           : undefined,
+        visionLens: params.visionLens,
         audio: params.audio
           ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
           : undefined,
@@ -452,6 +461,7 @@ export async function streamTripAssistant(
         image: params.image
           ? { base64: params.image.base64, mimeType: params.image.mimeType }
           : undefined,
+        visionLens: params.visionLens,
         audio: params.audio
           ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
           : undefined,

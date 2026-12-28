@@ -17,10 +17,12 @@ import type {
   ProfileState,
 } from './store';
 import type { LiveWeatherData } from './liveData';
+import { getAmbientContext } from './ambientContext';
 
 export interface TripAiContextSnapshot {
   activeTab: AppTab;
   activeDayId: string | null;
+  simulatedOsakaDay?: string | null;
   profile: ProfileState;
   checklist: ChecklistStateItem[];
   packingItems: PackingItem[];
@@ -53,6 +55,7 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
   const {
     activeTab,
     activeDayId,
+    simulatedOsakaDay,
     profile,
     checklist,
     packingItems,
@@ -63,6 +66,14 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
     pollVotes,
     liveWeather,
   } = snapshot;
+
+  const ambient = getAmbientContext({
+    now: new Date(),
+    liveWeather,
+    simulatedOsakaDay: simulatedOsakaDay ?? null,
+    checklist,
+    hasFlights: Boolean(profile.arrivalFlight.trim() || profile.departureFlight.trim()),
+  });
 
   const openTasks = checklist.filter((c) => !c.isDone);
   const doneTasks = checklist.filter((c) => c.isDone);
@@ -151,6 +162,7 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
   return [
     `PROGRAM: ${PROGRAM_INFO.programName} (${PROGRAM_INFO.datesLabel}, ${PROGRAM_INFO.durationLabel}). ${PROGRAM_INFO.cohortSummary}.`,
     `NOW (Osaka JST): ${getOsakaNowString()} | Student: ${profile.displayName} (${profile.university}) | Viewing tab: ${activeTab}${activeDayId ? ` (day ${activeDayId})` : ''}`,
+    `AMBIENT WINDOW: ${ambient.badge} — ${ambient.headline}. ${ambient.detail}`,
     `WEATHER: ${weatherSummary}`,
     `EXCHANGE RATE: 1 JPY = ${fxRate.toFixed(4)} PHP (always convert JPY figures to PHP using this rate).`,
     ``,

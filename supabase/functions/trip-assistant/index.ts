@@ -18,6 +18,14 @@ const ALLOWED_AUDIO_MIMES = new Set([
   'audio/ogg',
   'audio/mpeg',
 ]);
+const VALID_VISION_LENSES = new Set([
+  'default',
+  'appliance',
+  'trash',
+  'food_label',
+  'meds',
+  'train_sign',
+]);
 const VALID_TABS = new Set([
   'overview',
   'itinerary',
@@ -80,6 +88,13 @@ interface IncomingAudio {
 
 type AssistantMode = 'fast' | 'detailed';
 type VoiceIntent = 'ask' | 'interpret_jp';
+type VisionLens =
+  | 'default'
+  | 'appliance'
+  | 'trash'
+  | 'food_label'
+  | 'meds'
+  | 'train_sign';
 
 interface TripAssistantRequest {
   messages: IncomingMessage[];
@@ -87,6 +102,7 @@ interface TripAssistantRequest {
   image?: IncomingImage;
   audio?: IncomingAudio;
   voiceIntent?: VoiceIntent;
+  visionLens?: VisionLens;
   activeTab?: string;
   mode?: AssistantMode;
   stream?: boolean;
@@ -164,12 +180,75 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
+function getVisionLensFallbackPrompt(lens: VisionLens): string {
+  switch (lens) {
+    case 'appliance':
+      return 'Decode the Japanese buttons on this dorm washer, dryer, AC/heater remote, or toilet panel with a clear spatial button map and safety warnings.';
+    case 'trash':
+      return 'Identify the Osaka recycling symbols on this item, tell me the exact Osaka dorm trash bin it belongs in, and explain how to prep the cap/label.';
+    case 'food_label':
+      return 'Check this Japanese food package or label for pork, pork extract, gelatin, alcohol, and major allergens, and translate the name and heating instructions if visible.';
+    case 'meds':
+      return 'Translate this Japanese OTC medicine box: what it treats, active ingredients, adult dosage, and flag drowsiness, pseudoephedrine, or codeine.';
+    case 'train_sign':
+      return 'Look at this Japanese train board, car marker, or bus stop sign and tell me immediately YES to board or WAIT if I should skip it for my Osaka/Setsunan route.';
+    default:
+      return 'Translate and explain the key Japanese text, prices (in Yen and PHP), or instructions shown in this photo.';
+  }
+}
+
+function getVisionLensInstruction(lens: VisionLens): string[] {
+  switch (lens) {
+    case 'appliance':
+      return [
+        'SPECIALIZED CAMERA LENS — DORM APPLIANCE & REMOTE DECODER (Josho Gakuen International House):',
+        '- Give a clean **spatial button-by-button map** organized by position (e.g., Top-left `電源` = Power, Center `標準` = Standard wash, `スタート/一時停止` = Start/Pause, `暖房` = Heat, `冷房` = Cool, `除湿` = Dry, `温度` = Temp, `おしり`/`ビデ`/`止` = Bidet/Stop).',
+        '- Give a 2-step **Quick Start** for what a student most likely wants right now (e.g., standard cold wash or warm heating at 22°C).',
+        '- Always include explicit laundry/safety warnings where relevant (e.g., ⚠️ Avoid `乾燥` Hot Dry on Heattech, wool, or delicate winter layers; check coin/detergent compartment).',
+      ];
+    case 'trash':
+      return [
+        'SPECIALIZED CAMERA LENS — OSAKA MUNICIPAL TRASH SORTER:',
+        '- Identify the item and any Japanese recycling marks visible (`プラ` Plastic Packaging, `PET` PET Bottle, `紙` Paper, `アルミ`/`スチール` Metal Cans).',
+        '- Lead clearly with the exact **Osaka Dorm Bin**: **Burnable (`普通ごみ`)**, **Plastic (`プラスチック`)**, **PET Bottles (`ペットボトル`)**, or **Cans & Glass (`缶・びん`)**.',
+        '- List exact quick prep steps required in Osaka (e.g., for PET bottles: twist off plastic cap -> peel off plastic label -> empty & lightly rinse bottle -> put cap & label in Plastic/Burnable as marked, bottle in PET bin).',
+      ];
+    case 'food_label':
+      return [
+        'SPECIALIZED CAMERA LENS — CONBINI / FOOD LABEL PORK & ALLERGEN CHECKER:',
+        '- Lead IMMEDIATELY on line 1 with one unmistakable verdict: **No Pork Detected**, **Contains Pork or Pork Extract**, **Contains Alcohol or Gelatin**, or **Allergens Found** (combine verdicts if multiple apply).',
+        '- Quote the exact Japanese kanji/katakana found on the label for proof (`豚肉`, `ポーク`, `ポークエキス`, `ラード`, `ゼラチン`, `アルコール`, `酒精`, `乳`, `卵`, `小麦`, `えび`, `かに`, `落花生`, `そば`). If the ingredients list is cut off or blurry, state that clearly instead of guessing.',
+        '- Translate the product name, show JPY + PHP price if visible, and translate any microwave heating watts/time (`500W` / `600W` / `1500W`) if printed.',
+      ];
+    case 'meds':
+      return [
+        'SPECIALIZED CAMERA LENS — JAPANESE DRUGSTORE OTC MEDICINE DECODER:',
+        '- Translate the **Product Name & Purpose** (cold, fever, sore throat, headache, stomach, cough, motion sickness), **Key Active Ingredients**, and **Adult Dosage & Timing** (e.g., `食後` after meals, `1日3回` 3 times/day, tablets per dose).',
+        '- Explicitly flag **drowsiness** (`眠気`), **pseudoephedrine** (`プソイドエフェドリン` / `メチルエフェドリン` — restricted/banned at Japanese/PH customs in high quantities), or **codeine / dihydrocodeine** (`コデイン` / `ジヒドロコデイン` — controlled opioid ingredient, strict border limits).',
+        '- End with a brief 1-line reminder to confirm with the drugstore pharmacist (`薬剤師`) if unsure or taking other medicines.',
+      ];
+    case 'train_sign':
+      return [
+        'SPECIALIZED CAMERA LENS — OSAKA / KYOTO TRAIN BOARD & BUS STOP VERIFIER:',
+        '- Lead IMMEDIATELY on line 1 with **`YES — Board this train/bus`** or **`WAIT — Do NOT board`** (or **`CHECK CAREFULLY`** only if key text is unreadable/cut off).',
+        '- Explicitly check the critical Setsunan Winter 2027 traps:',
+        '  * **JR Kansai Airport Rapid (`関空快速`):** ONLY **Cars 1–4 (`1〜4号車`)** go to Tennoji/Osaka! **Cars 5–8 (`5〜8号車`)** split at Hineno toward Wakayama (`和歌山方面`) — warn immediately if Cars 5–8!',
+        '  * **Keihan Main Line (`京阪電車`) for Noe Station (`野江`):** ONLY **Local (`普通`)** stops at Noe! Express (`急行`), Sub-Express (`準急`), Rapid Express (`快速急行`), and Limited Express (`特急`) SKIP Noe — flag `WAIT` immediately!',
+        '  * **Neyagawashi Station West Exit (`西口`) Bus Stop #3 (`3番のりば`):** Routes **3, 5, 10, 11, 12** or **Direct University Bus (`直行`)** go to **Setsunan University (`摂南大学`)**.',
+        '- Translate the destination, departure time, track/platform number (`番線`/`のりば`), and next action in 2–3 tight bullets.',
+      ];
+    default:
+      return [];
+  }
+}
+
 function buildSystemInstruction(
   tripContext: string,
   activeTab?: string,
   mode: AssistantMode = 'fast',
   hasAudio = false,
-  voiceIntent: VoiceIntent = 'ask'
+  voiceIntent: VoiceIntent = 'ask',
+  visionLens: VisionLens = 'default'
 ): string {
   const safeTab =
     activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
@@ -199,6 +278,8 @@ function buildSystemInstruction(
     );
   }
 
+  const visionRules = getVisionLensInstruction(visionLens);
+
   return [
     "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
     '',
@@ -207,6 +288,7 @@ function buildSystemInstruction(
     `2. Write in warm, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
     '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
     '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
+    ...(visionRules.length > 0 ? ['', ...visionRules] : []),
     ...(voiceRules.length > 0 ? ['', ...voiceRules] : []),
     '',
     '5. OUTPUT FORMAT (IMPORTANT):',
@@ -693,68 +775,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const voiceIntent: VoiceIntent =
     payload.voiceIntent === 'interpret_jp' ? 'interpret_jp' : 'ask';
 
-  const normalizedMessages: IncomingMessage[] = [];
-  for (let idx = 0; idx < payload.messages.length; idx += 1) {
-    const msg = payload.messages[idx];
-    if (!msg || typeof msg !== 'object') continue;
-    const role = msg.role === 'assistant' ? 'assistant' : 'user';
-    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
-    const isLastIncoming = idx === payload.messages.length - 1;
-    if (!text) {
-      // Allow empty/placeholder text on the final user turn when audio is attached
-      if (isLastIncoming && role === 'user' && validatedAudio) {
-        normalizedMessages.push({ role: 'user', text: '' });
-      }
-      continue;
-    }
-    if (text.length > MAX_MESSAGE_CHARS) {
-      return jsonResponse(
-        {
-          ok: false,
-          code: 'BAD_REQUEST',
-          error: `Message exceeds ${MAX_MESSAGE_CHARS} characters.`,
-        },
-        400
-      );
-    }
-    normalizedMessages.push({ role, text });
-  }
-
-  // If audio was attached with empty messages array or trailing assistant turn, append a user turn cleanly
-  if (
-    validatedAudio &&
-    (normalizedMessages.length === 0 ||
-      normalizedMessages[normalizedMessages.length - 1].role !== 'user')
-  ) {
-    normalizedMessages.push({ role: 'user', text: '' });
-  }
-
-  if (normalizedMessages.length === 0) {
-    return jsonResponse(
-      {
-        ok: false,
-        code: 'BAD_REQUEST',
-        error: 'Message text or audio is required.',
-      },
-      400
-    );
-  }
-
-  if (normalizedMessages[normalizedMessages.length - 1].role !== 'user') {
-    return jsonResponse(
-      {
-        ok: false,
-        code: 'BAD_REQUEST',
-        error: 'The latest message must be from the user.',
-      },
-      400
-    );
-  }
-
-  const tripContext =
-    typeof payload.tripContext === 'string'
-      ? payload.tripContext.slice(0, MAX_CONTEXT_CHARS)
-      : '';
+  const visionLens: VisionLens =
+    typeof payload.visionLens === 'string' &&
+    VALID_VISION_LENSES.has(payload.visionLens)
+      ? (payload.visionLens as VisionLens)
+      : 'default';
 
   let validatedImage: IncomingImage | undefined;
   if (payload.image) {
@@ -786,6 +811,71 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     validatedImage = { base64: rawBase64, mimeType };
   }
+
+  const hasMediaAttachment = Boolean(validatedAudio || validatedImage);
+
+  const normalizedMessages: IncomingMessage[] = [];
+  for (let idx = 0; idx < payload.messages.length; idx += 1) {
+    const msg = payload.messages[idx];
+    if (!msg || typeof msg !== 'object') continue;
+    const role = msg.role === 'assistant' ? 'assistant' : 'user';
+    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    const isLastIncoming = idx === payload.messages.length - 1;
+    if (!text) {
+      // Allow empty/placeholder text on the final user turn when image or audio is attached
+      if (isLastIncoming && role === 'user' && hasMediaAttachment) {
+        normalizedMessages.push({ role: 'user', text: '' });
+      }
+      continue;
+    }
+    if (text.length > MAX_MESSAGE_CHARS) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error: `Message exceeds ${MAX_MESSAGE_CHARS} characters.`,
+        },
+        400
+      );
+    }
+    normalizedMessages.push({ role, text });
+  }
+
+  // If image or audio was attached with empty messages array or trailing assistant turn, append a user turn cleanly
+  if (
+    hasMediaAttachment &&
+    (normalizedMessages.length === 0 ||
+      normalizedMessages[normalizedMessages.length - 1].role !== 'user')
+  ) {
+    normalizedMessages.push({ role: 'user', text: '' });
+  }
+
+  if (normalizedMessages.length === 0) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'Message text, photo, or audio is required.',
+      },
+      400
+    );
+  }
+
+  if (normalizedMessages[normalizedMessages.length - 1].role !== 'user') {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'The latest message must be from the user.',
+      },
+      400
+    );
+  }
+
+  const tripContext =
+    typeof payload.tripContext === 'string'
+      ? payload.tripContext.slice(0, MAX_CONTEXT_CHARS)
+      : '';
 
   // 4. Build stateless Interactions API input steps (store: false for student privacy)
   const recentMessages = normalizedMessages.slice(-12);
@@ -826,7 +916,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
         ? voiceIntent === 'interpret_jp'
           ? 'Please transcribe and translate this Japanese audio, and suggest 1–2 polite Japanese replies.'
           : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
-        : '');
+        : isLatestUserTurn && validatedImage
+          ? getVisionLensFallbackPrompt(visionLens)
+          : '');
 
     if (effectiveText) {
       content.push({ type: 'text', text: effectiveText });
@@ -871,7 +963,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     payload.activeTab,
     mode,
     Boolean(validatedAudio),
-    voiceIntent
+    voiceIntent,
+    visionLens
   );
   const ai = new GoogleGenAI({ apiKey });
 

@@ -32,7 +32,15 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 export type ThemeMode = 'light' | 'dark';
 export type CohortTag = 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
 export type PollOptionKey = 'usj' | 'nara' | 'west-kyoto';
-export type AssistantIntent = 'default' | 'receipt' | 'interpret_jp';
+export type AssistantIntent =
+  | 'default'
+  | 'receipt'
+  | 'interpret_jp'
+  | 'appliance'
+  | 'trash'
+  | 'food_label'
+  | 'meds'
+  | 'train_sign';
 
 export const JAN24_POLL_KEY = 'sun_jan24_free_day';
 
@@ -371,6 +379,12 @@ interface TripStoreValue {
   clearAssistantIntent: () => void;
   simulatedOsakaDay: string | null;
   setSimulatedOsakaDay: (dateIso: string | null) => void;
+  getMeHomeOpen: boolean;
+  openGetMeHome: () => void;
+  closeGetMeHome: () => void;
+  checkpointDeckOpen: boolean;
+  openCheckpointDeck: () => void;
+  closeCheckpointDeck: () => void;
 
   // Day Notes
   dayNotes: DayNoteItem[];
@@ -462,6 +476,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [assistantPrefill, setAssistantPrefill] = useState<string | null>(null);
   const [assistantIntent, setAssistantIntent] = useState<AssistantIntent | null>(null);
   const [simulatedOsakaDay, setSimulatedOsakaDay] = useState<string | null>(null);
+  const [getMeHomeOpen, setGetMeHomeOpen] = useState(false);
+  const [checkpointDeckOpen, setCheckpointDeckOpen] = useState(false);
 
   const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
     readJson<boolean>(STORAGE_KEYS.includeUsj, false)
@@ -928,6 +944,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setAssistantPrefill(null);
     setAssistantIntent(null);
     setSimulatedOsakaDay(null);
+    setGetMeHomeOpen(false);
+    setCheckpointDeckOpen(false);
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
@@ -1565,6 +1583,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       clearAssistantIntent,
       simulatedOsakaDay,
       setSimulatedOsakaDay,
+      getMeHomeOpen,
+      openGetMeHome: () => setGetMeHomeOpen(true),
+      closeGetMeHome: () => setGetMeHomeOpen(false),
+      checkpointDeckOpen,
+      openCheckpointDeck: () => setCheckpointDeckOpen(true),
+      closeCheckpointDeck: () => setCheckpointDeckOpen(false),
       dayNotes,
       addDayNote,
       deleteDayNote,
@@ -1592,6 +1616,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       authNotice,
       castPollVote,
       checklist,
+      checkpointDeckOpen,
       clearAssistantIntent,
       clearAssistantPrefill,
       closeAssistant,
@@ -1606,6 +1631,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       expenses,
       flywireDrawerOpen,
       fxRate,
+      getMeHomeOpen,
       includeUsj,
       isOffline,
       liveFxLoading,

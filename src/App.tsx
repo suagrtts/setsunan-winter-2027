@@ -8,6 +8,8 @@ import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { PrintCheatSheet } from './components/PrintCheatSheet';
 import { TripAssistantDrawer } from './components/TripAssistantDrawer';
+import { GetMeHomeModal } from './components/transit/GetMeHomeModal';
+import { SignageCheckpointDeck } from './components/transit/SignageCheckpointDeck';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { ItineraryView } from './components/ItineraryView';
 import { TransitView } from './components/TransitView';
@@ -39,6 +41,8 @@ export default function App() {
     printSheetOpen,
     flywireDrawerOpen,
     assistantOpen,
+    getMeHomeOpen,
+    checkpointDeckOpen,
   } = useTripStore();
 
   const handleNavigateTab = useCallback((tab: AppTab, subTab?: ToolkitSubTab) => {
@@ -59,7 +63,9 @@ export default function App() {
         commandPaletteOpen ||
         printSheetOpen ||
         flywireDrawerOpen ||
-        assistantOpen
+        assistantOpen ||
+        getMeHomeOpen ||
+        checkpointDeckOpen
       ) {
         return;
       }
@@ -84,8 +90,10 @@ export default function App() {
   }, [
     assistantOpen,
     authModalOpen,
+    checkpointDeckOpen,
     commandPaletteOpen,
     flywireDrawerOpen,
+    getMeHomeOpen,
     handleNavigateTab,
     printSheetOpen,
     user,
@@ -174,6 +182,8 @@ export default function App() {
 
       <CommandPalette onNavigateTab={handleNavigateTab} />
       <TripAssistantDrawer activeTab={activeTab} onNavigateTab={handleNavigateTab} />
+      <GetMeHomeModal />
+      <SignageCheckpointDeck />
       <PrintCheatSheet />
       <AuthModal />
     </>

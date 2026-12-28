@@ -4,8 +4,10 @@ import {
   ArrowUpDown,
   BookOpen,
   Bus,
+  Camera,
   Check,
   ChevronDown,
+  Coins,
   Copy,
   ExternalLink,
   IdCard,
@@ -15,10 +17,14 @@ import {
   Maximize2,
   MessageSquare,
   Phone,
+  Pill,
+  Recycle,
   Search,
   ShoppingBag,
   Smartphone,
+  SlidersHorizontal,
   Sun,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
   X,
@@ -31,7 +37,8 @@ import {
   PROGRAM_INFO,
   type PhraseEntry,
 } from '../data/tripData';
-import { useTripStore } from '../lib/store';
+import { useTripStore, type AssistantIntent } from '../lib/store';
+import { CoinHelper } from './toolkit/CoinHelper';
 import { FlashcardDeck } from './toolkit/FlashcardDeck';
 import { useJapaneseSpeech } from './toolkit/useJapaneseSpeech';
 
@@ -56,6 +63,57 @@ const PHRASE_CATEGORY_LABELS: Record<PhraseCategory, string> = {
 };
 
 const INITIAL_PHRASE_LIMIT = 6;
+
+interface CameraLensCard {
+  intent: AssistantIntent;
+  title: string;
+  subtitle: string;
+  prompt: string;
+  icon: 'appliance' | 'trash' | 'food_label' | 'meds';
+}
+
+const CAMERA_DECODE_LENSES: CameraLensCard[] = [
+  {
+    intent: 'appliance',
+    title: 'Washer / AC Remote',
+    subtitle: 'Dorm buttons & cycles',
+    prompt:
+      'Decode the Japanese buttons on this dorm washing machine, dryer, or AC/heater remote. Tell me which buttons to press and which to avoid.',
+    icon: 'appliance',
+  },
+  {
+    intent: 'trash',
+    title: 'Osaka Trash Sorter',
+    subtitle: 'Exact bin & cap prep',
+    prompt:
+      'Which Osaka dorm trash bin does this item go in, and how should I prep the cap/label?',
+    icon: 'trash',
+  },
+  {
+    intent: 'food_label',
+    title: 'Pork & Allergen Check',
+    subtitle: 'Convenience store labels',
+    prompt:
+      'Check this Japanese food label for pork, pork extract, gelatin, alcohol, and major allergens.',
+    icon: 'food_label',
+  },
+  {
+    intent: 'meds',
+    title: 'Drugstore / Meds',
+    subtitle: 'Dosage & banned checks',
+    prompt:
+      'Translate this Japanese medicine box: what it treats, adult dosage, and check for drowsiness or banned ingredients.',
+    icon: 'meds',
+  },
+];
+
+function LensCardIcon({ icon }: { icon: CameraLensCard['icon'] }) {
+  const cls = 'w-4 h-4 text-[var(--text-muted)] shrink-0';
+  if (icon === 'appliance') return <SlidersHorizontal className={cls} strokeWidth={1.9} />;
+  if (icon === 'trash') return <Recycle className={cls} strokeWidth={1.9} />;
+  if (icon === 'food_label') return <UtensilsCrossed className={cls} strokeWidth={1.9} />;
+  return <Pill className={cls} strokeWidth={1.9} />;
+}
 
 const QUICK_COUNTER_CARDS: PhraseEntry[] = [
   {
@@ -139,6 +197,7 @@ export function ToolkitView() {
   const [largePhrase, setLargePhrase] = useState<PhraseEntry | null>(null);
   const [cardFontScale, setCardFontScale] = useState<'normal' | 'large' | 'xlarge'>('large');
   const [brightScreen, setBrightScreen] = useState(false);
+  const [coinsExpanded, setCoinsExpanded] = useState(false);
   const [appsExpanded, setAppsExpanded] = useState(false);
 
   const openLargePhrase = (entry: PhraseEntry) => {
@@ -214,9 +273,89 @@ export function ToolkitView() {
           Japanese Phrases & Help
         </h1>
         <p className="text-sm text-[var(--text-secondary)] mt-1">
-          Everyday Osaka phrases, practice cards for class, emergency contacts, and local rules.
+          Everyday Osaka phrases, camera decoders, coin helper, practice cards, and emergency contacts.
         </p>
       </div>
+
+      {/* Camera Point-and-Decode (AI) 4-Lens Strip */}
+      <section
+        aria-label="Camera Point-and-Decode AI Lenses"
+        className="surface-card p-6 sm:p-7 space-y-4 min-w-0"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+              Camera Point-and-Decode (AI)
+            </h2>
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+              Snap dorm machines, trash marks, convenience store labels, or medicine boxes for instant answers.
+            </p>
+          </div>
+          <Camera className="w-4 h-4 text-[var(--text-muted)] shrink-0 mt-1" strokeWidth={1.9} />
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {CAMERA_DECODE_LENSES.map((lens) => (
+            <button
+              key={lens.intent}
+              type="button"
+              onClick={() => openAssistant(lens.prompt, lens.intent)}
+              className="min-h-[82px] p-4 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-active)] transition-colors text-left flex flex-col justify-between gap-2 cursor-pointer"
+            >
+              <LensCardIcon icon={lens.icon} />
+              <div className="min-w-0">
+                <span className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] block leading-snug">
+                  {lens.title}
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)] block mt-0.5">
+                  {lens.subtitle}
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Expandable Japanese Coins & Smart Change Helper */}
+      <section
+        id="japanese-coin-helper"
+        aria-label="Japanese Coins and Smart Change Helper"
+        className="surface-card p-6 min-w-0"
+      >
+        <button
+          type="button"
+          onClick={() => setCoinsExpanded((v) => !v)}
+          aria-expanded={coinsExpanded}
+          className="w-full min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <Coins
+              className="w-4 h-4 mt-1 text-[var(--text-muted)] shrink-0"
+              strokeWidth={1.9}
+            />
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-[var(--text-primary)] tracking-tight">
+                Japanese Coins & Smart Change
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                ¥1 to ¥500 guide + Clear My Coins calculator + 30-second register speed drill
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform duration-150 ${
+              coinsExpanded ? 'rotate-180' : ''
+            }`}
+            strokeWidth={2}
+          />
+        </button>
+
+        {coinsExpanded && (
+          <div className="mt-5 pt-5 border-t border-[var(--border-subtle)]">
+            <CoinHelper />
+          </div>
+        )}
+      </section>
 
       {/* Quick Counter Cards (Convenience Stores & Dining) */}
       <section
