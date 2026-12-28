@@ -32,7 +32,7 @@ import {
   type AppTab,
   type ToolkitSubTab,
 } from '../data/tripData';
-import { useTripStore } from '../lib/store';
+import { dispatchFocusSection, useTripStore } from '../lib/store';
 
 interface CommandPaletteProps {
   onNavigateTab: (tab: AppTab, subTab?: ToolkitSubTab) => void;
@@ -90,8 +90,72 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const sectionJumpTimersRef = useRef<number[]>([]);
+
+  const clearSectionJumpTimers = useCallback(() => {
+    sectionJumpTimersRef.current.forEach((id) => window.clearTimeout(id));
+    sectionJumpTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSectionJumpTimers();
+    };
+  }, [clearSectionJumpTimers]);
+
+  const jumpToSection = useCallback(
+    (tab: AppTab, sectionId: string, subTab?: ToolkitSubTab) => {
+      clearSectionJumpTimers();
+      closeCommandPalette();
+      onNavigateTab(tab, subTab);
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const scrollBehavior: ScrollBehavior = prefersReduced ? 'auto' : 'smooth';
+
+      // Poll cleanly across AnimatePresence mode="wait" tab transition (~160ms).
+      // Dispatch inside rAF AND after 90ms so newly mounted views whose passive useEffect
+      // attaches after initial DOM commit always receive the idempotent expand event.
+      let attempts = 0;
+      let dispatchedEarly = false;
+      const maxAttempts = 16;
+      const tryFocusAndScroll = () => {
+        attempts += 1;
+        const el = document.getElementById(sectionId);
+        if (el) {
+          dispatchFocusSection(sectionId);
+          window.requestAnimationFrame(() => {
+            dispatchFocusSection(sectionId);
+            const scrollTimer = window.setTimeout(() => {
+              dispatchFocusSection(sectionId);
+              const liveEl = document.getElementById(sectionId);
+              liveEl?.scrollIntoView({ behavior: scrollBehavior, block: 'start' });
+            }, 90);
+            sectionJumpTimersRef.current.push(scrollTimer);
+          });
+          return;
+        }
+        if (!dispatchedEarly && attempts >= 4) {
+          dispatchedEarly = true;
+          dispatchFocusSection(sectionId);
+        }
+        if (attempts < maxAttempts) {
+          const nextTimer = window.setTimeout(tryFocusAndScroll, 65);
+          sectionJumpTimersRef.current.push(nextTimer);
+        } else {
+          dispatchFocusSection(sectionId);
+        }
+      };
+
+      const startTimer = window.setTimeout(tryFocusAndScroll, 40);
+      sectionJumpTimersRef.current.push(startTimer);
+    },
+    [clearSectionJumpTimers, closeCommandPalette, onNavigateTab]
+  );
 
   // Global Cmd+K / Ctrl+K shortcut (instant 0ms open — UX Law #20)
+  // Capture-phase Escape ensures CommandPalette always closes first over underlying modals
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -103,11 +167,12 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         }
       } else if (e.key === 'Escape' && commandPaletteOpen) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         closeCommandPalette();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [closeCommandPalette, commandPaletteOpen, openCommandPalette]);
 
   // Reset & focus immediately when opened
@@ -159,8 +224,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         searchText: 'coins yen 1 5 10 50 100 500 change clearer register cashier conbini',
         icon: 'coins',
         onSelect: () => {
-          closeCommandPalette();
-          onNavigateTab('toolkit', 'toolkit');
+          jumpToSection('toolkit', 'japanese-coin-helper', 'toolkit');
         },
       },
       {
@@ -214,14 +278,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         searchText: 'check in checkin where is the group map beacon pin dorm dotonbori umeda kyoto setsunan live location',
         icon: 'checkin',
         onSelect: () => {
-          closeCommandPalette();
-          onNavigateTab('transit');
-          window.setTimeout(() => {
-            document.getElementById('group-checkin-bar')?.scrollIntoView({
-              behavior: 'smooth',
-              block: 'start',
-            });
-          }, 120);
+          jumpToSection('transit', 'group-checkin-bar');
         },
       },
       {
@@ -233,14 +290,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         searchText: '12 student group splitwise gcash settle up shared bill iou transfer owe paid by',
         icon: 'splitwise',
         onSelect: () => {
-          closeCommandPalette();
-          onNavigateTab('budget');
-          window.setTimeout(() => {
-            document.getElementById('group-settle-up')?.scrollIntoView({
-              behavior: 'smooth',
-              block: 'start',
-            });
-          }, 120);
+          jumpToSection('budget', 'group-settle-up');
         },
       },
       {
@@ -252,14 +302,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         searchText: 'tax free 5500 basket don quijote shopping haul souvenir return weight',
         icon: 'basket',
         onSelect: () => {
-          closeCommandPalette();
-          onNavigateTab('budget');
-          window.setTimeout(() => {
-            document.getElementById('tax-free-basket')?.scrollIntoView({
-              behavior: 'smooth',
-              block: 'start',
-            });
-          }, 120);
+          jumpToSection('budget', 'tax-free-basket');
         },
       },
       {
@@ -404,6 +447,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     return [...actions, ...days, ...places, ...routes, ...phrases];
   }, [
     closeCommandPalette,
+    jumpToSection,
     onNavigateTab,
     openAssistant,
     openCheckpointDeck,

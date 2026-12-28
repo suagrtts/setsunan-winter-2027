@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kansai27-static-v1';
+const CACHE_NAME = 'kansai27-static-v2';
 const STATIC_ASSETS = ['/', '/index.html', '/favicon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -28,11 +28,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // NEVER cache Supabase auth, REST, or Realtime traffic
+  // NEVER cache Supabase auth, REST, Edge Functions, or Realtime traffic
   if (
     url.hostname.endsWith('.supabase.co') ||
     url.pathname.includes('/auth/') ||
     url.pathname.includes('/rest/') ||
+    url.pathname.includes('/functions/') ||
     url.pathname.includes('/realtime/')
   ) {
     return;

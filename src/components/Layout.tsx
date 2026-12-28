@@ -97,6 +97,8 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     syncStatus,
     openAuthModal,
     openCommandPalette,
+    commandPaletteOpen,
+    closeCommandPalette,
     assistantOpen,
     openAssistant,
     closeAssistant,
@@ -129,6 +131,9 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
+        if (commandPaletteOpen) {
+          closeCommandPalette();
+        }
         if (assistantOpen) {
           closeAssistant();
         } else {
@@ -138,7 +143,7 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [assistantOpen, closeAssistant, openAssistant]);
+  }, [assistantOpen, closeAssistant, closeCommandPalette, commandPaletteOpen, openAssistant]);
 
   const remainingDeadlines = useMemo(
     () => checklist.filter((c) => !c.isDone).length,

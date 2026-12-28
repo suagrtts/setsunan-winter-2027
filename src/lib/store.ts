@@ -47,6 +47,12 @@ export type AssistantIntent =
   | 'train_sign';
 
 export const JAN24_POLL_KEY = 'sun_jan24_free_day';
+export const FOCUS_SECTION_EVENT = 'kansai27:focus-section';
+
+export function dispatchFocusSection(sectionId: string): void {
+  if (typeof window === 'undefined' || !sectionId) return;
+  window.dispatchEvent(new CustomEvent<string>(FOCUS_SECTION_EVENT, { detail: sectionId }));
+}
 
 export interface ChecklistStateItem extends DeadlineSeed {
   isDone: boolean;
@@ -632,6 +638,91 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const guestVoterIdRef = useRef<string>(getOrCreateGuestVoterId());
   const activeVoterId = user?.id ?? guestVoterIdRef.current;
 
+  // Synchronous state mirrors to avoid React 18 batched-updater races during cloud writes
+  const profileRef = useRef<ProfileState>(profile);
+  profileRef.current = profile;
+  const checklistRef = useRef<ChecklistStateItem[]>(checklist);
+  checklistRef.current = checklist;
+  const packingItemsRef = useRef<PackingItem[]>(packingItems);
+  packingItemsRef.current = packingItems;
+  const groupSplitsRef = useRef<GroupSplitItem[]>(groupSplits);
+  groupSplitsRef.current = groupSplits;
+
+  // Ref-counted cloud write & sync tracker with 8s safety watchdog so syncStatus NEVER hangs
+  const pendingWritesRef = useRef(0);
+  const hadWriteErrorRef = useRef(false);
+  const syncWatchdogRef = useRef<number | null>(null);
+  const lastSyncedUserIdRef = useRef<string | null>(null);
+
+  const clearSyncWatchdog = useCallback(() => {
+    if (syncWatchdogRef.current !== null) {
+      window.clearTimeout(syncWatchdogRef.current);
+      syncWatchdogRef.current = null;
+    }
+  }, []);
+
+  const resetCloudSyncTracker = useCallback(() => {
+    pendingWritesRef.current = 0;
+    hadWriteErrorRef.current = false;
+    lastSyncedUserIdRef.current = null;
+    clearSyncWatchdog();
+  }, [clearSyncWatchdog]);
+
+  useEffect(() => {
+    return () => {
+      clearSyncWatchdog();
+    };
+  }, [clearSyncWatchdog]);
+
+  const runCloudWrite = useCallback(
+    async (
+      task: () => PromiseLike<{ error?: unknown } | null | undefined> | Promise<void>
+    ): Promise<void> => {
+      pendingWritesRef.current += 1;
+      setSyncStatus('syncing');
+
+      clearSyncWatchdog();
+      syncWatchdogRef.current = window.setTimeout(() => {
+        if (pendingWritesRef.current > 0) {
+          pendingWritesRef.current = 0;
+          hadWriteErrorRef.current = false;
+          setSyncStatus('error');
+        }
+        syncWatchdogRef.current = null;
+      }, 8000);
+
+      let failed = false;
+      let timeoutId: number | null = null;
+      try {
+        const result = await Promise.race([
+          Promise.resolve(task()),
+          new Promise<{ error: Error }>((resolve) => {
+            timeoutId = window.setTimeout(
+              () => resolve({ error: new Error('Cloud sync timed out') }),
+              8000
+            );
+          }),
+        ]);
+        if (result && typeof result === 'object' && 'error' in result && result.error) {
+          failed = true;
+        }
+      } catch {
+        failed = true;
+      } finally {
+        if (timeoutId !== null) window.clearTimeout(timeoutId);
+        if (failed) hadWriteErrorRef.current = true;
+        pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+        if (pendingWritesRef.current === 0) {
+          clearSyncWatchdog();
+          const finalFailed = hadWriteErrorRef.current;
+          hadWriteErrorRef.current = false;
+          setSyncStatus(finalFailed ? 'error' : 'synced');
+        }
+      }
+    },
+    [clearSyncWatchdog]
+  );
+
   // Apply theme class to document root
   useEffect(() => {
     const root = document.documentElement;
@@ -803,126 +894,132 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Load personal data for an authenticated user
-  const syncUserCloudData = useCallback(async (signedInUser: User) => {
-    if (!isSupabaseConfigured || !supabase) return;
-    setSyncStatus('syncing');
-    try {
-      // Ensure server-side group membership row exists for @cit.edu or invite-code users
-      try {
-        const pendingCode = window.localStorage.getItem('kansai27_pending_group_code') ?? '';
-        const metaCode =
-          typeof signedInUser.user_metadata?.invite_code === 'string'
-            ? signedInUser.user_metadata.invite_code
-            : '';
-        const joinCode = (pendingCode || metaCode).trim().toUpperCase();
-        await supabase.rpc('w27_join_group', { p_code: joinCode });
-        if (pendingCode) window.localStorage.removeItem('kansai27_pending_group_code');
-      } catch {
-        // Non-fatal if already a member or code not supplied
-      }
+  // Load personal data for an authenticated user (deduplicated + guarded by runCloudWrite watchdog)
+  const syncUserCloudData = useCallback(
+    async (signedInUser: User) => {
+      if (!isSupabaseConfigured || !supabase) return;
+      if (lastSyncedUserIdRef.current === signedInUser.id) return;
+      lastSyncedUserIdRef.current = signedInUser.id;
+      const client = supabase;
 
-      const [profileRes, checkRes, packRes, expRes, noteRes] = await Promise.all([
-        supabase.from('w27_profiles').select('*').eq('id', signedInUser.id).maybeSingle(),
-        supabase.from('w27_checklist_items').select('*').eq('user_id', signedInUser.id),
-        supabase
-          .from('w27_packing_items')
-          .select('*')
-          .eq('user_id', signedInUser.id)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('w27_expenses')
-          .select('*')
-          .eq('user_id', signedInUser.id)
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('w27_day_notes')
-          .select('*')
-          .eq('user_id', signedInUser.id)
-          .order('created_at', { ascending: false }),
-      ]);
+      await runCloudWrite(async () => {
+        // Ensure server-side group membership row exists for @cit.edu or invite-code users
+        try {
+          const pendingCode = window.localStorage.getItem('kansai27_pending_group_code') ?? '';
+          const metaCode =
+            typeof signedInUser.user_metadata?.invite_code === 'string'
+              ? signedInUser.user_metadata.invite_code
+              : '';
+          const joinCode = (pendingCode || metaCode).trim().toUpperCase();
+          await client.rpc('w27_join_group', { p_code: joinCode });
+          if (pendingCode) window.localStorage.removeItem('kansai27_pending_group_code');
+        } catch {
+          // Non-fatal if already a member or code not supplied
+        }
 
-      if (!profileRes.error && profileRes.data) {
-        const p = profileRes.data;
-        setProfile({
-          displayName: p.display_name || signedInUser.email?.split('@')[0] || 'CIT-U Student',
-          university: p.university || 'CIT-U',
-          avatarColor: p.avatar_color || '#141413',
-          arrivalFlight: p.arrival_flight ?? '',
-          arrivalTime: p.arrival_time ?? '15:30',
-          departureFlight: p.departure_flight ?? '',
-          departureTime: p.departure_time ?? '16:45',
-        });
-      }
+        const [profileRes, checkRes, packRes, expRes, noteRes] = await Promise.all([
+          client.from('w27_profiles').select('*').eq('id', signedInUser.id).maybeSingle(),
+          client.from('w27_checklist_items').select('*').eq('user_id', signedInUser.id),
+          client
+            .from('w27_packing_items')
+            .select('*')
+            .eq('user_id', signedInUser.id)
+            .order('created_at', { ascending: true }),
+          client
+            .from('w27_expenses')
+            .select('*')
+            .eq('user_id', signedInUser.id)
+            .order('created_at', { ascending: false }),
+          client
+            .from('w27_day_notes')
+            .select('*')
+            .eq('user_id', signedInUser.id)
+            .order('created_at', { ascending: false }),
+        ]);
 
-      if (!checkRes.error && checkRes.data && checkRes.data.length > 0) {
-        const map = new Map(checkRes.data.map((row) => [row.item_key, row]));
-        setChecklist(
-          PRE_DEPARTURE_CHECKLIST.map((seed) => {
-            const match = map.get(seed.itemKey);
-            return {
-              ...seed,
-              isDone: match ? Boolean(match.is_done) : false,
-              notes: match?.notes ?? '',
-            };
-          })
-        );
-      }
+        if (!profileRes.error && profileRes.data) {
+          const p = profileRes.data;
+          setProfile({
+            displayName: p.display_name || signedInUser.email?.split('@')[0] || 'CIT-U Student',
+            university: p.university || 'CIT-U',
+            avatarColor: p.avatar_color || '#141413',
+            arrivalFlight: p.arrival_flight ?? '',
+            arrivalTime: p.arrival_time ?? '15:30',
+            departureFlight: p.departure_flight ?? '',
+            departureTime: p.departure_time ?? '16:45',
+          });
+        }
 
-      if (!packRes.error && packRes.data && packRes.data.length > 0) {
-        const bagMap = readJson<Record<string, PackingItem['bag']>>(
-          STORAGE_KEYS.packingBagMap,
-          {}
-        );
-        setPackingItems(
-          packRes.data.map((row) => ({
-            id: row.id,
-            title: row.title,
-            category: normalizePackingCategory(row.category),
-            weightG: row.weight_g ?? 0,
-            bag: inferBagFromSeed(row.title, row.category, bagMap),
-            isPacked: Boolean(row.is_packed),
-            isEssential: Boolean(row.is_essential),
-            note: DEFAULT_PACKING_ITEMS.find((s) => s.title === row.title)?.note,
-          }))
-        );
-      }
+        if (!checkRes.error && checkRes.data && checkRes.data.length > 0) {
+          const map = new Map(checkRes.data.map((row) => [row.item_key, row]));
+          setChecklist(
+            PRE_DEPARTURE_CHECKLIST.map((seed) => {
+              const match = map.get(seed.itemKey);
+              return {
+                ...seed,
+                isDone: match ? Boolean(match.is_done) : false,
+                notes: match?.notes ?? '',
+              };
+            })
+          );
+        }
 
-      if (!expRes.error && expRes.data) {
-        setExpenses(
-          expRes.data.map((row) => ({
-            id: row.id,
-            title: row.title,
-            category: normalizeExpenseCategory(row.category),
-            amountJpy: Number(row.amount_jpy ?? 0),
-            fxRate: Number(row.fx_rate ?? PROGRAM_INFO.defaultFxRate),
-            spentDate: row.spent_date ?? '2027-01-17',
-            paymentMethod: normalizePaymentMethod(row.payment_method),
-            notes: row.notes ?? '',
-            createdAt: row.created_at,
-          }))
-        );
-      }
+        if (!packRes.error && packRes.data && packRes.data.length > 0) {
+          const bagMap = readJson<Record<string, PackingItem['bag']>>(
+            STORAGE_KEYS.packingBagMap,
+            {}
+          );
+          setPackingItems(
+            packRes.data.map((row) => ({
+              id: row.id,
+              title: row.title,
+              category: normalizePackingCategory(row.category),
+              weightG: row.weight_g ?? 0,
+              bag: inferBagFromSeed(row.title, row.category, bagMap),
+              isPacked: Boolean(row.is_packed),
+              isEssential: Boolean(row.is_essential),
+              note: DEFAULT_PACKING_ITEMS.find((s) => s.title === row.title)?.note,
+            }))
+          );
+        }
 
-      if (!noteRes.error && noteRes.data) {
-        setDayNotes(
-          noteRes.data.map((row) => ({
-            id: row.id,
-            tripDay: row.trip_day,
-            title: row.title,
-            timeSlot: row.time_slot ?? '',
-            location: row.location ?? '',
-            notes: row.notes ?? '',
-            createdAt: row.created_at,
-          }))
-        );
-      }
+        if (!expRes.error && expRes.data) {
+          setExpenses(
+            expRes.data.map((row) => ({
+              id: row.id,
+              title: row.title,
+              category: normalizeExpenseCategory(row.category),
+              amountJpy: Number(row.amount_jpy ?? 0),
+              fxRate: Number(row.fx_rate ?? PROGRAM_INFO.defaultFxRate),
+              spentDate: row.spent_date ?? '2027-01-17',
+              paymentMethod: normalizePaymentMethod(row.payment_method),
+              notes: row.notes ?? '',
+              createdAt: row.created_at,
+            }))
+          );
+        }
 
-      setSyncStatus('synced');
-    } catch {
-      setSyncStatus('error');
-    }
-  }, []);
+        if (!noteRes.error && noteRes.data) {
+          setDayNotes(
+            noteRes.data.map((row) => ({
+              id: row.id,
+              tripDay: row.trip_day,
+              title: row.title,
+              timeSlot: row.time_slot ?? '',
+              location: row.location ?? '',
+              notes: row.notes ?? '',
+              createdAt: row.created_at,
+            }))
+          );
+        }
+
+        const firstErr =
+          profileRes.error ?? checkRes.error ?? packRes.error ?? expRes.error ?? noteRes.error;
+        return firstErr ? { error: firstErr } : { error: null };
+      });
+    },
+    [runCloudWrite]
+  );
 
   // Detect Supabase auth callback error params (e.g. otp_expired / Outlook Safe Links pre-scan)
   useEffect(() => {
@@ -996,6 +1093,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         setAuthNotice(null);
         void syncUserCloudData(nextUser);
       } else {
+        resetCloudSyncTracker();
         setCloudCohortMessages([]);
         setPollVotes([]);
         setGroupSplits([]);
@@ -1009,7 +1107,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       subscription.unsubscribe();
     };
-  }, [syncUserCloudData]);
+  }, [resetCloudSyncTracker, syncUserCloudData]);
 
   // Fetch group poll votes & board messages + subscribe to Realtime ONLY when signed in
   useEffect(() => {
@@ -1311,8 +1409,13 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    resetCloudSyncTracker();
     if (supabase) {
-      await supabase.auth.signOut();
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Proceed with local cleanup even if network sign-out fails
+      }
     }
     try {
       window.sessionStorage.removeItem('kansai27_assistant_chat_v1');
@@ -1335,53 +1438,53 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
-  }, []);
+  }, [resetCloudSyncTracker]);
 
   const updateProfile = useCallback(
     async (patch: Partial<ProfileState>) => {
-      let merged: ProfileState = profile;
-      setProfile((prev) => {
-        merged = { ...prev, ...patch };
-        return merged;
-      });
+      const merged: ProfileState = { ...profileRef.current, ...patch };
+      profileRef.current = merged;
+      setProfile(merged);
       if (user && supabase) {
-        setSyncStatus('syncing');
-        const { error } = await supabase.from('w27_profiles').upsert({
-          id: user.id,
-          display_name: merged.displayName,
-          university: merged.university,
-          avatar_color: merged.avatarColor,
-          arrival_flight: merged.arrivalFlight || null,
-          arrival_time: merged.arrivalTime || null,
-          departure_flight: merged.departureFlight || null,
-          departure_time: merged.departureTime || null,
-          updated_at: new Date().toISOString(),
-        });
-        setSyncStatus(error ? 'error' : 'synced');
+        const client = supabase;
+        const userId = user.id;
+        await runCloudWrite(() =>
+          client.from('w27_profiles').upsert({
+            id: userId,
+            display_name: merged.displayName,
+            university: merged.university,
+            avatar_color: merged.avatarColor,
+            arrival_flight: merged.arrivalFlight || null,
+            arrival_time: merged.arrivalTime || null,
+            departure_flight: merged.departureFlight || null,
+            departure_time: merged.departureTime || null,
+            updated_at: new Date().toISOString(),
+          })
+        );
       }
     },
-    [profile, user]
+    [runCloudWrite, user]
   );
 
   // Checklist actions
   const toggleChecklistItem = useCallback(
     (itemKey: string) => {
-      let targetItem: ChecklistStateItem | undefined;
-      setChecklist((prev) =>
-        prev.map((item) => {
-          if (item.itemKey !== itemKey) return item;
-          targetItem = { ...item, isDone: !item.isDone };
-          return targetItem;
-        })
+      const existing = checklistRef.current.find((item) => item.itemKey === itemKey);
+      if (!existing) return;
+      const snapshot: ChecklistStateItem = { ...existing, isDone: !existing.isDone };
+      const nextList = checklistRef.current.map((item) =>
+        item.itemKey === itemKey ? snapshot : item
       );
-      if (user && supabase && targetItem) {
-        const snapshot = targetItem;
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_checklist_items')
-          .upsert(
+      checklistRef.current = nextList;
+      setChecklist(nextList);
+
+      if (user && supabase) {
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_checklist_items').upsert(
             {
-              user_id: user.id,
+              user_id: userId,
               item_key: snapshot.itemKey,
               title: snapshot.title,
               category: snapshot.category,
@@ -1392,30 +1495,30 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             },
             { onConflict: 'user_id,item_key' }
           )
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const setChecklistItemDone = useCallback(
     (itemKey: string, isDone: boolean) => {
-      let targetItem: ChecklistStateItem | undefined;
-      setChecklist((prev) =>
-        prev.map((item) => {
-          if (item.itemKey !== itemKey) return item;
-          targetItem = { ...item, isDone };
-          return targetItem;
-        })
+      const existing = checklistRef.current.find((item) => item.itemKey === itemKey);
+      if (!existing) return;
+      const snapshot: ChecklistStateItem = { ...existing, isDone };
+      const nextList = checklistRef.current.map((item) =>
+        item.itemKey === itemKey ? snapshot : item
       );
-      if (user && supabase && targetItem) {
-        const snapshot = targetItem;
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_checklist_items')
-          .upsert(
+      checklistRef.current = nextList;
+      setChecklist(nextList);
+
+      if (user && supabase) {
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_checklist_items').upsert(
             {
-              user_id: user.id,
+              user_id: userId,
               item_key: snapshot.itemKey,
               title: snapshot.title,
               category: snapshot.category,
@@ -1426,30 +1529,30 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             },
             { onConflict: 'user_id,item_key' }
           )
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const updateChecklistNote = useCallback(
     (itemKey: string, note: string) => {
-      let targetItem: ChecklistStateItem | undefined;
-      setChecklist((prev) =>
-        prev.map((item) => {
-          if (item.itemKey !== itemKey) return item;
-          targetItem = { ...item, notes: note };
-          return targetItem;
-        })
+      const existing = checklistRef.current.find((item) => item.itemKey === itemKey);
+      if (!existing) return;
+      const snapshot: ChecklistStateItem = { ...existing, notes: note };
+      const nextList = checklistRef.current.map((item) =>
+        item.itemKey === itemKey ? snapshot : item
       );
-      if (user && supabase && targetItem) {
-        const snapshot = targetItem;
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_checklist_items')
-          .upsert(
+      checklistRef.current = nextList;
+      setChecklist(nextList);
+
+      if (user && supabase) {
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_checklist_items').upsert(
             {
-              user_id: user.id,
+              user_id: userId,
               item_key: snapshot.itemKey,
               title: snapshot.title,
               category: snapshot.category,
@@ -1460,69 +1563,69 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             },
             { onConflict: 'user_id,item_key' }
           )
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   // Packing actions
   const togglePackingItem = useCallback(
     (id: string) => {
-      let updated: PackingItem | undefined;
-      setPackingItems((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          updated = { ...item, isPacked: !item.isPacked };
-          return updated;
-        })
-      );
-      if (user && supabase && updated) {
-        const snap = updated;
+      const existing = packingItemsRef.current.find((item) => item.id === id);
+      if (!existing) return;
+      const snap: PackingItem = { ...existing, isPacked: !existing.isPacked };
+      const nextList = packingItemsRef.current.map((item) => (item.id === id ? snap : item));
+      packingItemsRef.current = nextList;
+      setPackingItems(nextList);
+
+      if (user && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
           snap.id
         );
         if (isUuid) {
-          setSyncStatus('syncing');
-          void supabase
-            .from('w27_packing_items')
-            .update({ is_packed: snap.isPacked })
-            .eq('id', snap.id)
-            .eq('user_id', user.id)
-            .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+          const client = supabase;
+          const userId = user.id;
+          void runCloudWrite(() =>
+            client
+              .from('w27_packing_items')
+              .update({ is_packed: snap.isPacked })
+              .eq('id', snap.id)
+              .eq('user_id', userId)
+          );
         }
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const togglePackingEssential = useCallback(
     (id: string) => {
-      let updated: PackingItem | undefined;
-      setPackingItems((prev) =>
-        prev.map((item) => {
-          if (item.id !== id) return item;
-          updated = { ...item, isEssential: !item.isEssential };
-          return updated;
-        })
-      );
-      if (user && supabase && updated) {
-        const snap = updated;
+      const existing = packingItemsRef.current.find((item) => item.id === id);
+      if (!existing) return;
+      const snap: PackingItem = { ...existing, isEssential: !existing.isEssential };
+      const nextList = packingItemsRef.current.map((item) => (item.id === id ? snap : item));
+      packingItemsRef.current = nextList;
+      setPackingItems(nextList);
+
+      if (user && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
           snap.id
         );
         if (isUuid) {
-          setSyncStatus('syncing');
-          void supabase
-            .from('w27_packing_items')
-            .update({ is_essential: snap.isEssential })
-            .eq('id', snap.id)
-            .eq('user_id', user.id)
-            .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+          const client = supabase;
+          const userId = user.id;
+          void runCloudWrite(() =>
+            client
+              .from('w27_packing_items')
+              .update({ is_essential: snap.isEssential })
+              .eq('id', snap.id)
+              .eq('user_id', userId)
+          );
         }
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const addPackingItem = useCallback(
@@ -1542,23 +1645,23 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       setPackingItems((prev) => [newItem, ...prev]);
 
       if (user && supabase) {
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_packing_items')
-          .insert({
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_packing_items').insert({
             id: newItem.id,
-            user_id: user.id,
+            user_id: userId,
             title: newItem.title,
             category: newItem.category,
             weight_g: newItem.weightG,
             is_packed: false,
             is_essential: newItem.isEssential,
           })
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
       return id;
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const deletePackingItem = useCallback(
@@ -1567,17 +1670,15 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       if (user && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
         if (isUuid) {
-          setSyncStatus('syncing');
-          void supabase
-            .from('w27_packing_items')
-            .delete()
-            .eq('id', id)
-            .eq('user_id', user.id)
-            .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+          const client = supabase;
+          const userId = user.id;
+          void runCloudWrite(() =>
+            client.from('w27_packing_items').delete().eq('id', id).eq('user_id', userId)
+          );
         }
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const resetPackingItems = useCallback(() => {
@@ -1675,12 +1776,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       setExpenses((prev) => [newExpense, ...prev]);
 
       if (user && supabase) {
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_expenses')
-          .insert({
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_expenses').insert({
             id: newExpense.id,
-            user_id: user.id,
+            user_id: userId,
             title: newExpense.title,
             category: newExpense.category,
             amount_jpy: newExpense.amountJpy,
@@ -1689,27 +1790,25 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             payment_method: newExpense.paymentMethod,
             notes: newExpense.notes || null,
           })
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
       return id;
     },
-    [fxRate, user]
+    [fxRate, runCloudWrite, user]
   );
 
   const deleteExpense = useCallback(
     (id: string) => {
       setExpenses((prev) => prev.filter((item) => item.id !== id));
       if (user && supabase) {
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_expenses')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id)
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_expenses').delete().eq('id', id).eq('user_id', userId)
+        );
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   // Day Notes actions
@@ -1731,39 +1830,37 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       setDayNotes((prev) => [newNote, ...prev]);
 
       if (user && supabase) {
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_day_notes')
-          .insert({
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_day_notes').insert({
             id: newNote.id,
-            user_id: user.id,
+            user_id: userId,
             trip_day: newNote.tripDay,
             title: newNote.title,
             time_slot: newNote.timeSlot || null,
             location: newNote.location || null,
             notes: newNote.notes || null,
           })
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        );
       }
       return id;
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   const deleteDayNote = useCallback(
     (id: string) => {
       setDayNotes((prev) => prev.filter((item) => item.id !== id));
       if (user && supabase) {
-        setSyncStatus('syncing');
-        void supabase
-          .from('w27_day_notes')
-          .delete()
-          .eq('id', id)
-          .eq('user_id', user.id)
-          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+        const client = supabase;
+        const userId = user.id;
+        void runCloudWrite(() =>
+          client.from('w27_day_notes').delete().eq('id', id).eq('user_id', userId)
+        );
       }
     },
-    [user]
+    [runCloudWrite, user]
   );
 
   // Sunday Jan 24 Poll voting (works live for BOTH guests via guest_* ID and signed-in users!)
@@ -1963,9 +2060,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
       if (isCloudTarget && user && supabase) {
         const signedInUser = user;
-        void supabase
-          .from('w27_group_splits')
-          .insert({
+        const client = supabase;
+        void Promise.resolve(
+          client.from('w27_group_splits').insert({
             id: newItem.id,
             created_by: signedInUser.id,
             title: newItem.title,
@@ -1976,6 +2073,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             notes: newItem.notes || null,
             is_settled: false,
           })
+        )
           .then(({ error, status }) => {
             if (!error) return;
             if (isMissingTableError(error, status)) {
@@ -1988,6 +2086,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
                 return updated;
               });
             }
+          })
+          .catch(() => {
+            // Silently preserve local copy on network drop
           });
       }
 
@@ -1998,29 +2099,28 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
   const toggleGroupSplitSettled = useCallback(
     (id: string) => {
-      let nextSettled = false;
+      const existing = groupSplitsRef.current.find((item) => item.id === id);
+      if (!existing) return;
+      const nextSettled = !existing.isSettled;
       const isCloudTarget =
         Boolean(user && supabase && isSupabaseConfigured) &&
         groupSplitsSyncModeRef.current === 'cloud';
 
-      setGroupSplits((prev) => {
-        const next = prev.map((item) => {
-          if (item.id !== id) return item;
-          nextSettled = !item.isSettled;
-          return { ...item, isSettled: nextSettled };
-        });
-        if (!isCloudTarget && user) {
-          writeJson(getLocalSplitsKey(user.id), next);
-        }
-        return next;
-      });
+      const nextList = groupSplitsRef.current.map((item) =>
+        item.id === id ? { ...item, isSettled: nextSettled } : item
+      );
+      groupSplitsRef.current = nextList;
+      setGroupSplits(nextList);
+      if (!isCloudTarget && user) {
+        writeJson(getLocalSplitsKey(user.id), nextList);
+      }
 
       if (isCloudTarget && user && supabase) {
         const signedInUser = user;
-        void supabase
-          .from('w27_group_splits')
-          .update({ is_settled: nextSettled })
-          .eq('id', id)
+        const client = supabase;
+        void Promise.resolve(
+          client.from('w27_group_splits').update({ is_settled: nextSettled }).eq('id', id)
+        )
           .then(({ error, status }) => {
             if (!error) return;
             if (isMissingTableError(error, status)) {
@@ -2030,6 +2130,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
                 return prev;
               });
             }
+          })
+          .catch(() => {
+            // Silently preserve optimistic update on network drop
           });
       }
     },
@@ -2042,20 +2145,17 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         Boolean(user && supabase && isSupabaseConfigured) &&
         groupSplitsSyncModeRef.current === 'cloud';
 
-      setGroupSplits((prev) => {
-        const next = prev.filter((item) => item.id !== id);
-        if (!isCloudTarget && user) {
-          writeJson(getLocalSplitsKey(user.id), next);
-        }
-        return next;
-      });
+      const nextList = groupSplitsRef.current.filter((item) => item.id !== id);
+      groupSplitsRef.current = nextList;
+      setGroupSplits(nextList);
+      if (!isCloudTarget && user) {
+        writeJson(getLocalSplitsKey(user.id), nextList);
+      }
 
       if (isCloudTarget && user && supabase) {
         const signedInUser = user;
-        void supabase
-          .from('w27_group_splits')
-          .delete()
-          .eq('id', id)
+        const client = supabase;
+        void Promise.resolve(client.from('w27_group_splits').delete().eq('id', id))
           .then(({ error, status }) => {
             if (!error) return;
             if (isMissingTableError(error, status)) {
@@ -2065,6 +2165,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
                 return prev;
               });
             }
+          })
+          .catch(() => {
+            // Silently preserve deletion on network drop
           });
       }
     },

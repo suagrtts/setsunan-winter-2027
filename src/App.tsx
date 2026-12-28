@@ -61,7 +61,7 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (
         authModalOpen ||
         commandPaletteOpen ||
@@ -85,6 +85,15 @@ export default function App() {
       ) {
         return;
       }
+      // Yield 1/2/3 keys when the SM-2 flashcard practice card is actively being graded
+      if (
+        activeTab === 'toolkit' &&
+        toolkitSubTab === 'toolkit' &&
+        (e.key === '1' || e.key === '2' || e.key === '3') &&
+        document.querySelector('[data-sm2-grading="true"]')
+      ) {
+        return;
+      }
       const idx = Number(e.key) - 1;
       if (Number.isInteger(idx) && idx >= 0 && idx < TAB_SHORTCUT_ORDER.length) {
         e.preventDefault();
@@ -94,6 +103,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    activeTab,
     assistantOpen,
     authModalOpen,
     checkpointDeckOpen,
@@ -104,6 +114,7 @@ export default function App() {
     presentationCoachOpen,
     printSheetOpen,
     reportModalOpen,
+    toolkitSubTab,
     user,
   ]);
 

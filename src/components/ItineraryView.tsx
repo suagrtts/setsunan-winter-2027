@@ -26,6 +26,7 @@ import { useTripStore } from '../lib/store';
 import { downloadTripCalendarIcs } from '../lib/calendarExport';
 import { FreeDayPoll } from './itinerary/FreeDayPoll';
 import { DayNotesSection } from './itinerary/DayNotesSection';
+import { HalfDayOptimizer } from './itinerary/HalfDayOptimizer';
 
 interface ItineraryViewProps {
   onNavigateTab?: (tab: AppTab, subTab?: ToolkitSubTab) => void;
@@ -900,6 +901,9 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                       );
                     })}
                   </ul>
+
+                  {/* Campus-Launch Half-Day Route Optimizer */}
+                  <HalfDayOptimizer day={selectedDay} />
 
                   {/* How to Get There Box */}
                   <div className="surface-subtle p-4 space-y-3">

@@ -6,6 +6,7 @@ const META_START_MARKER = '<<<KANSAI_META>>>';
 const META_END_MARKER = '<<<END_KANSAI_META>>>';
 const MAX_MESSAGES = 14;
 const MAX_MESSAGE_CHARS = 4000;
+const MAX_TARGET_PHRASE_CHARS = 300;
 const MAX_CONTEXT_CHARS = 18000;
 const MAX_IMAGE_BASE64_BYTES = 4 * 1024 * 1024; // 4 MB base64 string cap
 const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024; // 6 MB base64 string cap (~45s 16kHz mono WAV)
@@ -32,6 +33,7 @@ const VALID_VOICE_INTENTS = new Set([
   'coach_presentation',
   'journal_recap',
   'generate_reflection',
+  'pronunciation_coach',
 ]);
 const VALID_CHECKLIST_KEYS = new Set([
   'line_naoki',
@@ -116,7 +118,8 @@ type VoiceIntent =
   | 'interpret_jp'
   | 'coach_presentation'
   | 'journal_recap'
-  | 'generate_reflection';
+  | 'generate_reflection'
+  | 'pronunciation_coach';
 type VisionLens =
   | 'default'
   | 'appliance'
@@ -131,6 +134,7 @@ interface TripAssistantRequest {
   image?: IncomingImage;
   audio?: IncomingAudio;
   voiceIntent?: VoiceIntent;
+  targetPhrase?: string;
   visionLens?: VisionLens;
   activeTab?: string;
   mode?: AssistantMode;
@@ -316,7 +320,8 @@ function buildSystemInstruction(
   mode: AssistantMode = 'fast',
   hasAudio = false,
   voiceIntent: VoiceIntent = 'ask',
-  visionLens: VisionLens = 'default'
+  visionLens: VisionLens = 'default',
+  targetPhrase?: string
 ): string {
   const safeTab =
     activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
@@ -326,7 +331,21 @@ function buildSystemInstruction(
       : 'Keep replies crisp, scannable, and under ~220 words (bullet points and bold key steps) unless the student asks for a longer plan.';
 
   const voiceRules: string[] = [];
-  if (voiceIntent === 'coach_presentation') {
+  if (voiceIntent === 'pronunciation_coach') {
+    const phraseLine = targetPhrase
+      ? `- Target Japanese phrase the student is practicing: "${targetPhrase}"`
+      : '- Target Japanese phrase: read from the student message and compare against their audio.';
+    voiceRules.push(
+      'QUICK JAPANESE ACCENT & PRONUNCIATION COACH (FLASHCARD DRILL):',
+      phraseLine,
+      '- Listen carefully to the student’s WAV audio attempt of that phrase.',
+      '- Return an ultra-crisp, encouraging **2–3 line verdict** in plain student English:',
+      '  1. What sounded natural and clearly understandable to a Japanese listener.',
+      '  2. One exact syllable, long-vowel (`おう`/`えい`), double-consonant (`っ`), or pitch tweak to make it even clearer (or confirm it is ready to use as-is!).',
+      `- IMPORTANT: Always include 1 \`speak_japanese\` action inside ${META_START_MARKER} for the exact target phrase (with clean Japanese, Romaji, and English) so the student can shadow it right away!`,
+      '- If the audio is silent or cut off, gently ask them to try recording again slightly closer to the mic.'
+    );
+  } else if (voiceIntent === 'coach_presentation') {
     voiceRules.push(
       'JAN 28 FINAL PRESENTATION VOICE COACH (Setsunan University — Prof. Kamada & Prof. Fujimoto):',
       hasAudio
@@ -847,7 +866,7 @@ function extractTextFromInteraction(interaction: unknown): string {
   return parts.join('');
 }
 
-Deno.serve(async (req: Request): Promise<Response> => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS });
   }
@@ -1009,6 +1028,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? (payload.voiceIntent as VoiceIntent)
       : 'ask';
 
+  const targetPhrase =
+    typeof payload.targetPhrase === 'string' && payload.targetPhrase.trim()
+      ? payload.targetPhrase.trim().slice(0, MAX_TARGET_PHRASE_CHARS)
+      : undefined;
+
   const visionLens: VisionLens =
     typeof payload.visionLens === 'string' &&
     VALID_VISION_LENSES.has(payload.visionLens)
@@ -1149,11 +1173,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
       (isLatestUserTurn && validatedAudio
         ? voiceIntent === 'interpret_jp'
           ? 'Please transcribe and translate this Japanese audio, and suggest 1–2 polite Japanese replies.'
-          : voiceIntent === 'coach_presentation'
-            ? 'Please listen to my Jan 28 Japanese presentation rehearsal and grade my pronunciation, polite desu/masu phrasing, and pacing.'
-            : voiceIntent === 'journal_recap'
-              ? 'Please turn my spoken nightly recap into a concise daily trip journal summary (Day Highlight, Cultural Takeaway, Memorable Moment).'
-              : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
+          : voiceIntent === 'pronunciation_coach'
+            ? targetPhrase
+              ? `Please listen to my pronunciation attempt of "${targetPhrase}" and give me a quick 2–3 line accent check.`
+              : 'Please listen to my Japanese pronunciation attempt and give me a quick 2–3 line accent check.'
+            : voiceIntent === 'coach_presentation'
+              ? 'Please listen to my Jan 28 Japanese presentation rehearsal and grade my pronunciation, polite desu/masu phrasing, and pacing.'
+              : voiceIntent === 'journal_recap'
+                ? 'Please turn my spoken nightly recap into a concise daily trip journal summary (Day Highlight, Cultural Takeaway, Memorable Moment).'
+                : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
         : isLatestUserTurn && voiceIntent === 'generate_reflection'
           ? 'Please synthesize my Osaka trip context, nightly journal entries, and Setsunan Winter Program 2027 schedule into a complete CIT-U Post-Program Reflection Report and 6-Slide Presentation Outline.'
           : isLatestUserTurn && validatedImage
@@ -1204,7 +1232,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     mode,
     Boolean(validatedAudio),
     voiceIntent,
-    visionLens
+    visionLens,
+    targetPhrase
   );
   const ai = new GoogleGenAI({ apiKey });
 
@@ -1386,4 +1415,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
       'X-Accel-Buffering': 'no',
     },
   });
+}
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  try {
+    return await handleRequest(req);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Unexpected server error.';
+    console.error('[trip-assistant] Unhandled error:', message);
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'ERROR',
+        error: 'Something went wrong handling your request. Please try again.',
+      },
+      500
+    );
+  }
 });

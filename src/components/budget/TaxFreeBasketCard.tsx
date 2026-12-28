@@ -106,15 +106,23 @@ export function TaxFreeBasketCard({
   // Expand cleanly when jumped to via Command Palette or hash link
   useEffect(() => {
     const handleOpenEvent = () => setExpanded(true);
+    const handleFocusSection = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === 'tax-free-basket') {
+        setExpanded(true);
+      }
+    };
     const handleHashChange = () => {
       if (window.location.hash === '#tax-free-basket') {
         setExpanded(true);
       }
     };
     window.addEventListener('kansai27:open-tax-free-basket', handleOpenEvent);
+    window.addEventListener('kansai27:focus-section', handleFocusSection);
     window.addEventListener('hashchange', handleHashChange);
     return () => {
       window.removeEventListener('kansai27:open-tax-free-basket', handleOpenEvent);
+      window.removeEventListener('kansai27:focus-section', handleFocusSection);
       window.removeEventListener('hashchange', handleHashChange);
     };
   }, []);

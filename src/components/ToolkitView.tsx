@@ -38,6 +38,11 @@ import {
   type PhraseEntry,
 } from '../data/tripData';
 import { useTripStore, type AssistantIntent } from '../lib/store';
+import {
+  SETSUNAN_CLASS_DECK,
+  countDueCards,
+  readSm2Store,
+} from '../lib/sm2';
 import { CoinHelper } from './toolkit/CoinHelper';
 import { FlashcardDeck } from './toolkit/FlashcardDeck';
 import { useJapaneseSpeech } from './toolkit/useJapaneseSpeech';
@@ -197,8 +202,34 @@ export function ToolkitView() {
   const [largePhrase, setLargePhrase] = useState<PhraseEntry | null>(null);
   const [cardFontScale, setCardFontScale] = useState<'normal' | 'large' | 'xlarge'>('large');
   const [brightScreen, setBrightScreen] = useState(false);
-  const [coinsExpanded, setCoinsExpanded] = useState(false);
+  const [coinsExpanded, setCoinsExpanded] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#japanese-coin-helper'
+  );
   const [appsExpanded, setAppsExpanded] = useState(false);
+  const [dueCardCount, setDueCardCount] = useState<number>(() =>
+    countDueCards([...SETSUNAN_CLASS_DECK, ...PHRASEBOOK_ENTRIES], readSm2Store())
+  );
+
+  // Auto-expand Japanese Coins card when jumped to from Cmd+K / hash link
+  useEffect(() => {
+    const handleFocusSection = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === 'japanese-coin-helper') {
+        setCoinsExpanded(true);
+      }
+    };
+    const handleHashChange = () => {
+      if (window.location.hash === '#japanese-coin-helper') {
+        setCoinsExpanded(true);
+      }
+    };
+    window.addEventListener('kansai27:focus-section', handleFocusSection);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('kansai27:focus-section', handleFocusSection);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
 
   const openLargePhrase = (entry: PhraseEntry) => {
     setLargePhrase(entry);
@@ -461,7 +492,10 @@ export function ToolkitView() {
               }
             >
               <Layers className="w-4 h-4" strokeWidth={1.9} />
-              <span>Practice Cards</span>
+              <span className="tabular-nums">
+                Practice Cards
+                {dueCardCount > 0 ? ` · ${dueCardCount} due` : ''}
+              </span>
             </button>
           </div>
         </div>
@@ -477,52 +511,52 @@ export function ToolkitView() {
           </div>
         )}
 
-        {/* Category Tabs + Search */}
-        <div className="space-y-3">
-          <div
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
-            role="tablist"
-            aria-label="Filter phrases by situation"
-          >
-            {(['All', ...PHRASE_CATEGORIES] as const).map((cat) => {
-              const count =
-                cat === 'All'
-                  ? PHRASEBOOK_ENTRIES.length
-                  : PHRASEBOOK_ENTRIES.filter((p) => p.category === cat).length;
-              const active = selectedCategory === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setSelectedCategory(cat);
-                    setShowAllPhrases(false);
-                  }}
-                  className="min-h-[44px] px-3.5 rounded-[10px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--bg-active)',
-                          color: 'var(--text-primary)',
-                        }
-                      : {
-                          backgroundColor: 'transparent',
-                          color: 'var(--text-secondary)',
-                        }
-                  }
-                >
-                  <span>{cat === 'All' ? 'All' : PHRASE_CATEGORY_LABELS[cat]}</span>
-                  <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Category Tabs + Search (Phrase List mode — Practice Cards has its own SM-2 Deck Filter chips) */}
+        {mode === 'phrasebook' && (
+          <div className="space-y-3">
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
+              role="tablist"
+              aria-label="Filter phrases by situation"
+            >
+              {(['All', ...PHRASE_CATEGORIES] as const).map((cat) => {
+                const count =
+                  cat === 'All'
+                    ? PHRASEBOOK_ENTRIES.length
+                    : PHRASEBOOK_ENTRIES.filter((p) => p.category === cat).length;
+                const active = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setSelectedCategory(cat);
+                      setShowAllPhrases(false);
+                    }}
+                    className="min-h-[44px] px-3.5 rounded-[10px] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--bg-active)',
+                            color: 'var(--text-primary)',
+                          }
+                        : {
+                            backgroundColor: 'transparent',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    <span>{cat === 'All' ? 'All' : PHRASE_CATEGORY_LABELS[cat]}</span>
+                    <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-          {mode === 'phrasebook' && (
             <div className="relative">
               <Search
                 className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -540,19 +574,23 @@ export function ToolkitView() {
                 className="input-field !pl-9"
               />
             </div>
-          )}
-        </div>
+          </div>
+        )}
 
-        {/* Phrasebook List OR Flashcard Deck */}
+        {/* Phrasebook List OR SM-2 Spaced-Repetition Japanese Tutor */}
         {mode === 'flashcards' ? (
-          <FlashcardDeck phrases={filteredPhrases} speech={speech} />
+          <FlashcardDeck
+            phrases={PHRASEBOOK_ENTRIES}
+            speech={speech}
+            onDueCountChange={setDueCardCount}
+          />
         ) : filteredPhrases.length === 0 ? (
           <div className="border-t border-[var(--border-subtle)] pt-6 pb-2 text-center space-y-1.5">
             <p className="text-sm font-medium text-[var(--text-primary)]">
               No phrases matched “{searchQuery}”
             </p>
             <p className="text-xs text-[var(--text-secondary)]">
-              Try searching for Noe, bus, ICOCA, Tax-Free, or Osaka-ben.
+              Try searching for Noe, bus, ICOCA, Tax-Free, or Osaka slang.
             </p>
           </div>
         ) : (

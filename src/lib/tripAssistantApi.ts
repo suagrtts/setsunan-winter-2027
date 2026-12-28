@@ -26,7 +26,8 @@ export type AssistantVoiceIntent =
   | 'interpret_jp'
   | 'coach_presentation'
   | 'journal_recap'
-  | 'generate_reflection';
+  | 'generate_reflection'
+  | 'pronunciation_coach';
 export type AssistantVisionLens =
   | 'default'
   | 'appliance'
@@ -150,6 +151,7 @@ export interface AskTripAssistantParams {
   visionLens?: AssistantVisionLens;
   audio?: { base64: string; mimeType: AssistantAudioMimeType };
   voiceIntent?: AssistantVoiceIntent;
+  targetPhrase?: string;
   activeTab?: AppTab;
   mode?: AssistantMode;
 }
@@ -342,6 +344,7 @@ export async function askTripAssistant(
           ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
           : undefined,
         voiceIntent: params.voiceIntent,
+        targetPhrase: params.targetPhrase?.trim() || undefined,
         activeTab: params.activeTab,
         mode: params.mode ?? 'fast',
         stream: false,
@@ -502,6 +505,7 @@ export async function streamTripAssistant(
           ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
           : undefined,
         voiceIntent: params.voiceIntent,
+        targetPhrase: params.targetPhrase?.trim() || undefined,
         activeTab: params.activeTab,
         mode: params.mode ?? 'fast',
         stream: true,

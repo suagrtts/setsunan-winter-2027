@@ -98,6 +98,26 @@ export function GroupCheckInBar({
     }
   }, [myCheckin]);
 
+  useEffect(() => {
+    const onFocusSection = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail !== 'group-checkin-bar') return;
+      if (compact) setExpandedInCompact(true);
+      if (!compact) {
+        window.requestAnimationFrame(() => {
+          const el = document.getElementById('group-checkin-bar');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const noteInput = document.getElementById('checkin-note');
+          if (noteInput instanceof HTMLInputElement) {
+            noteInput.focus({ preventScroll: true });
+          }
+        });
+      }
+    };
+    window.addEventListener('kansai27:focus-section', onFocusSection);
+    return () => window.removeEventListener('kansai27:focus-section', onFocusSection);
+  }, [compact]);
+
   const activeCheckins = useMemo(
     () =>
       groupCheckins.filter(

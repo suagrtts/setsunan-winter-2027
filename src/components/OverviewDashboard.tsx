@@ -257,6 +257,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     flywireDrawerOpen,
     openFlywireDrawer,
     closeFlywireDrawer,
+    commandPaletteOpen,
     openAssistant,
     setActiveDayId,
     simulatedOsakaDay,
@@ -283,6 +284,9 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
   const settleTimersRef = useRef<Record<string, number>>({});
   const toastTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const flightShareTimerRef = useRef<number | null>(null);
+  const flightScrollTimerRef = useRef<number | null>(null);
   const flightSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -294,20 +298,25 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     return () => {
       Object.values(settleTimersRef.current).forEach((t) => window.clearTimeout(t));
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (flightShareTimerRef.current) window.clearTimeout(flightShareTimerRef.current);
+      if (flightScrollTimerRef.current) window.clearTimeout(flightScrollTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
     if (!flywireDrawerOpen && !dormKanjiOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || commandPaletteOpen) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         if (dormKanjiOpen) setDormKanjiOpen(false);
         else closeFlywireDrawer();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeFlywireDrawer, dormKanjiOpen, flywireDrawerOpen]);
+  }, [closeFlywireDrawer, commandPaletteOpen, dormKanjiOpen, flywireDrawerOpen]);
 
   const countdown = useMemo(() => getCountdownParts(nowMs), [nowMs]);
 
@@ -494,7 +503,11 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
       // Ignore clipboard failure cleanly
     }
@@ -508,11 +521,13 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
 
   const openFlightConfigurator = () => {
     setFlightOpen(true);
-    window.setTimeout(() => {
+    if (flightScrollTimerRef.current) window.clearTimeout(flightScrollTimerRef.current);
+    flightScrollTimerRef.current = window.setTimeout(() => {
       flightSectionRef.current?.scrollIntoView({
         behavior: shouldReduceMotion ? 'auto' : 'smooth',
         block: 'center',
       });
+      flightScrollTimerRef.current = null;
     }, 60);
   };
 
@@ -550,7 +565,11 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
           .join('. '),
       });
       setFlightShared(true);
-      window.setTimeout(() => setFlightShared(false), 3500);
+      if (flightShareTimerRef.current) window.clearTimeout(flightShareTimerRef.current);
+      flightShareTimerRef.current = window.setTimeout(() => {
+        setFlightShared(false);
+        flightShareTimerRef.current = null;
+      }, 3500);
     } finally {
       setFlightSharing(false);
     }
@@ -1442,10 +1461,10 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
         <AnimatePresence initial={false}>
           {flightOpen && (
             <motion.div
-              initial={{ height: 0, opacity: 0 }}
+              initial={shouldReduceMotion ? false : { height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              exit={shouldReduceMotion ? undefined : { height: 0, opacity: 0 }}
+              transition={{ duration: shouldReduceMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="overflow-hidden"
             >
               <div className="px-6 sm:px-8 pb-7 pt-4 border-t border-[var(--border-subtle)] space-y-5">
@@ -1827,10 +1846,10 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             />
 
             <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              initial={shouldReduceMotion ? { opacity: 0 } : { x: '100%' }}
+              animate={shouldReduceMotion ? { opacity: 1 } : { x: 0 }}
+              exit={shouldReduceMotion ? { opacity: 0 } : { x: '100%' }}
+              transition={{ duration: shouldReduceMotion ? 0.1 : 0.22, ease: [0.22, 1, 0.36, 1] }}
               className="relative z-10 w-full max-w-lg h-[100dvh] bg-[var(--bg-elevated)] border-l border-[var(--border-default)] flex flex-col"
               style={{ boxShadow: 'var(--shadow-modal)' }}
             >

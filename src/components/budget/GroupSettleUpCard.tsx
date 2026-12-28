@@ -112,13 +112,23 @@ export function GroupSettleUpCard() {
 
   // Expand cleanly when jumped to via Command Palette or hash link
   useEffect(() => {
+    const handleFocusSection = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail === 'group-settle-up') {
+        setExpanded(true);
+      }
+    };
     const handleHashChange = () => {
       if (window.location.hash === '#group-settle-up') {
         setExpanded(true);
       }
     };
+    window.addEventListener('kansai27:focus-section', handleFocusSection);
     window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('kansai27:focus-section', handleFocusSection);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
   }, []);
 
   // Keep "Paid by" synced if user changes profile name while untouched
