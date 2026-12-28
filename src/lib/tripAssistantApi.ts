@@ -98,6 +98,16 @@ export type AssistantAction =
       tag: 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
       body: string;
       flightInfo?: string;
+    }
+  | {
+      type: 'create_group_split';
+      label: string;
+      title: string;
+      paidByName: string;
+      amountJpy: number;
+      participants: string[];
+      spentDate?: string;
+      notes?: string;
     };
 
 export interface AssistantMessage {

@@ -21,6 +21,7 @@ import {
   type ExpenseItem,
 } from '../lib/store';
 import { BillSplitterCard } from './budget/BillSplitterCard';
+import { GroupSettleUpCard } from './budget/GroupSettleUpCard';
 import {
   CurrencyConverterCard,
   formatJpy,
@@ -777,6 +778,9 @@ export function BudgetView() {
 
       {/* Group Bill Splitter */}
       <BillSplitterCard fxRate={fxRate} onAddShareExpense={addExpense} />
+
+      {/* 12-Student Shared Group Splitwise & GCash Settle-Up */}
+      <GroupSettleUpCard />
 
       {/* Expense List & Add Form */}
       <section

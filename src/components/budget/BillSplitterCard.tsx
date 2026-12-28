@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, ChevronDown, Copy, Minus, Plus, Users } from 'lucide-react';
-import type { NewExpenseInput } from '../../lib/store';
+import { useTripStore, type NewExpenseInput } from '../../lib/store';
 import { formatJpy, formatPhp } from './CurrencyConverterCard';
 
 const BILL_PRESETS_JPY = [3000, 6000, 10000, 15000];
@@ -14,12 +14,15 @@ export function BillSplitterCard({
   fxRate,
   onAddShareExpense,
 }: BillSplitterCardProps) {
+  const { profile, addGroupSplit } = useTripStore();
+
   const [expanded, setExpanded] = useState(true);
   const [label, setLabel] = useState('Dotonbori Ramen');
   const [totalStr, setTotalStr] = useState('8000');
   const [people, setPeople] = useState(4);
   const [copied, setCopied] = useState(false);
   const [addedShare, setAddedShare] = useState(false);
+  const [savedToSplitwise, setSavedToSplitwise] = useState(false);
 
   const totalJpy = Math.max(0, Number(totalStr.replace(/,/g, '')) || 0);
   const perPersonJpy = people > 0 ? Math.round(totalJpy / people) : 0;
@@ -64,6 +67,25 @@ export function BillSplitterCard({
     });
     setAddedShare(true);
     window.setTimeout(() => setAddedShare(false), 1600);
+  };
+
+  const handleSaveToGroupSplitwise = () => {
+    if (totalJpy <= 0) return;
+    const myName = profile.displayName.trim() || 'Me';
+    const participants = [
+      myName,
+      ...Array.from({ length: Math.max(0, people - 1) }, (_, idx) => `Friend ${idx + 2}`),
+    ];
+    addGroupSplit({
+      title: shareName,
+      paidByName: myName,
+      amountJpy: Math.round(totalJpy),
+      participants,
+      spentDate: new Date().toISOString().slice(0, 10),
+      notes: `Quick split among ${people} people`,
+    });
+    setSavedToSplitwise(true);
+    window.setTimeout(() => setSavedToSplitwise(false), 1800);
   };
 
   return (
@@ -253,6 +275,32 @@ export function BillSplitterCard({
                   <>
                     <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.9} />
                     <span>Copy for LINE / Chat</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveToGroupSplitwise}
+                disabled={totalJpy <= 0}
+                className="btn-secondary !text-xs !px-3.5 disabled:opacity-50"
+              >
+                {savedToSplitwise ? (
+                  <>
+                    <Check
+                      className="w-3.5 h-3.5"
+                      strokeWidth={2.3}
+                      style={{ color: 'var(--accent-done)' }}
+                    />
+                    <span>Saved to Splitwise</span>
+                  </>
+                ) : (
+                  <>
+                    <Users
+                      className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                      strokeWidth={1.9}
+                    />
+                    <span>Save to Group Splitwise</span>
                   </>
                 )}
               </button>

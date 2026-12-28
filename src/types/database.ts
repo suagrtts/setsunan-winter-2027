@@ -13,6 +13,36 @@ export type Database = {
   };
   public: {
     Tables: {
+      w27_checkins: {
+        Row: {
+          display_name: string;
+          expires_at: string;
+          node_id: string;
+          note: string | null;
+          open_to_join: boolean;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          display_name: string;
+          expires_at: string;
+          node_id: string;
+          note?: string | null;
+          open_to_join?: boolean;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          display_name?: string;
+          expires_at?: string;
+          node_id?: string;
+          note?: string | null;
+          open_to_join?: boolean;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       w27_checklist_items: {
         Row: {
           category: string;
@@ -175,6 +205,45 @@ export type Database = {
           spent_date?: string | null;
           title?: string;
           user_id?: string;
+        };
+        Relationships: [];
+      };
+      w27_group_splits: {
+        Row: {
+          amount_jpy: number;
+          created_at: string;
+          created_by: string;
+          id: string;
+          is_settled: boolean;
+          notes: string | null;
+          paid_by_name: string;
+          participants: string[];
+          spent_date: string | null;
+          title: string;
+        };
+        Insert: {
+          amount_jpy: number;
+          created_at?: string;
+          created_by: string;
+          id?: string;
+          is_settled?: boolean;
+          notes?: string | null;
+          paid_by_name: string;
+          participants: string[];
+          spent_date?: string | null;
+          title: string;
+        };
+        Update: {
+          amount_jpy?: number;
+          created_at?: string;
+          created_by?: string;
+          id?: string;
+          is_settled?: boolean;
+          notes?: string | null;
+          paid_by_name?: string;
+          participants?: string[];
+          spent_date?: string | null;
+          title?: string;
         };
         Relationships: [];
       };
@@ -417,3 +486,5 @@ export type DayNoteRow = Tables<'w27_day_notes'>;
 export type CohortVoteRow = Tables<'w27_cohort_votes'>;
 export type CohortMessageRow = Tables<'w27_cohort_messages'>;
 export type MembershipRow = Tables<'w27_memberships'>;
+export type GroupSplitRow = Tables<'w27_group_splits'>;
+export type CheckinRow = Tables<'w27_checkins'>;

@@ -225,6 +225,16 @@ type AssistantAction =
       tag: 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
       body: string;
       flightInfo?: string;
+    }
+  | {
+      type: 'create_group_split';
+      label: string;
+      title: string;
+      paidByName: string;
+      amountJpy: number;
+      participants: string[];
+      spentDate?: string;
+      notes?: string;
     };
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
@@ -399,6 +409,7 @@ function buildSystemInstruction(
     '     * `toggle_checklist_item`: `{"type":"toggle_checklist_item","label":"Mark Flywire Paid","itemKey":"flywire_fee","isDone":true}` (itemKey MUST be one of: "line_naoki", "visa_fee", "flights_insurance", "pre_survey", "flywire_fee", "flight_itinerary", "digital_entry", "final_pack").',
     '     * `update_flights`: `{"type":"update_flights","label":"Save CEB→KIX Flight PR410","arrivalFlight":"PR410","arrivalTime":"14:35","departureFlight":"PR409","departureTime":"16:20"}` (include whichever fields the student gave; times in HH:MM 24h format when known).',
     '     * `post_group_message`: `{"type":"post_group_message","label":"Post to Group Board","tag":"Meetup","body":"Anyone want to grab dinner near Noe at 7pm?","flightInfo":""}` (tag: "Flights", "Meetup", "Food", "Question", "General").',
+    '     * `create_group_split`: `{"type":"create_group_split","label":"Split ¥6,400 · Kushikatsu Dinner (4 ways)","title":"Kushikatsu Dinner","paidByName":"Kieth","amountJpy":6400,"participants":["Kieth","Jessa","Marco","Ana"],"spentDate":"2027-01-19","notes":"Shinsekai"}` (when splitting a shared meal, taxi, or ticket among CIT-U classmates).',
     '     * `navigate`: `{"type":"navigate","label":"Open Trains & Maps","tab":"transit","dayId":"2027-01-17"}` (tab: "overview", "itinerary", "transit", "budget", "packing", "toolkit"; dayId optional).',
     '     * `speak_japanese`: `{"type":"speak_japanese","label":"Listen in Japanese","japanese":"豚肉抜きでお願いします","romaji":"Butaniku nuki de onegaishimasu","english":"No pork, please"}`.',
     '',
@@ -626,6 +637,54 @@ function sanitizeActions(raw: unknown): AssistantAction[] {
         tag,
         body,
         flightInfo,
+      });
+    } else if (type === 'create_group_split') {
+      const title =
+        typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+      const paidByName =
+        typeof obj.paidByName === 'string'
+          ? obj.paidByName.trim().slice(0, 80)
+          : '';
+      const amountJpy = Number(obj.amountJpy);
+      const rawParticipants = Array.isArray(obj.participants)
+        ? obj.participants
+        : [];
+      const seen = new Set<string>();
+      const participants: string[] = [];
+      for (const p of rawParticipants) {
+        if (typeof p !== 'string') continue;
+        const trimmed = p.trim().slice(0, 80);
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase();
+        if (seen.has(lower)) continue;
+        seen.add(lower);
+        participants.push(trimmed);
+        if (participants.length >= 20) break;
+      }
+      if (
+        !title ||
+        !paidByName ||
+        !Number.isFinite(amountJpy) ||
+        amountJpy <= 0 ||
+        participants.length === 0
+      ) {
+        continue;
+      }
+      cleaned.push({
+        type: 'create_group_split',
+        label,
+        title,
+        paidByName,
+        amountJpy: Math.round(amountJpy * 100) / 100,
+        participants,
+        spentDate:
+          typeof obj.spentDate === 'string' && obj.spentDate.trim()
+            ? obj.spentDate.trim().slice(0, 20)
+            : undefined,
+        notes:
+          typeof obj.notes === 'string' && obj.notes.trim()
+            ? obj.notes.trim().slice(0, 240)
+            : undefined,
       });
     }
   }

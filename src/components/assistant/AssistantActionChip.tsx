@@ -10,6 +10,7 @@ import {
   Plane,
   Receipt,
   Undo2,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -25,7 +26,8 @@ export function isMutatingAssistantAction(action: AssistantAction): boolean {
     action.type === 'add_packing_item' ||
     action.type === 'toggle_checklist_item' ||
     action.type === 'update_flights' ||
-    action.type === 'post_group_message'
+    action.type === 'post_group_message' ||
+    action.type === 'create_group_split'
   );
 }
 
@@ -41,7 +43,8 @@ type AppliedUndoRecord =
         'arrivalFlight' | 'arrivalTime' | 'departureFlight' | 'departureTime'
       >;
     }
-  | { type: 'post_group_message'; createdId?: string };
+  | { type: 'post_group_message'; createdId?: string }
+  | { type: 'create_group_split'; createdId: string };
 
 interface AppliedActionState {
   doneLabel: string;
@@ -55,6 +58,7 @@ interface ActionExecutorContext {
   setChecklistItemDone: ReturnType<typeof useTripStore>['setChecklistItemDone'];
   updateProfile: ReturnType<typeof useTripStore>['updateProfile'];
   postCohortMessage: ReturnType<typeof useTripStore>['postCohortMessage'];
+  addGroupSplit: ReturnType<typeof useTripStore>['addGroupSplit'];
   checklist: ReturnType<typeof useTripStore>['checklist'];
   profile: ReturnType<typeof useTripStore>['profile'];
 }
@@ -150,6 +154,20 @@ async function runMutatingAction(
         undo: { type: 'post_group_message', createdId: res.id },
       };
     }
+    case 'create_group_split': {
+      const createdId = ctx.addGroupSplit({
+        title: action.title,
+        paidByName: action.paidByName || ctx.profile.displayName || 'CIT-U Student',
+        amountJpy: action.amountJpy,
+        participants: action.participants,
+        spentDate: action.spentDate || new Date().toISOString().slice(0, 10),
+        notes: action.notes,
+      });
+      return {
+        doneLabel: 'Added to Group Splitwise',
+        undo: { type: 'create_group_split', createdId },
+      };
+    }
     default:
       return null;
   }
@@ -183,6 +201,7 @@ export function AssistantActionChip({
     setChecklistItemDone,
     updateProfile,
     postCohortMessage,
+    addGroupSplit,
     setActiveDayId,
     checklist,
     profile,
@@ -229,6 +248,7 @@ export function AssistantActionChip({
         setChecklistItemDone,
         updateProfile,
         postCohortMessage,
+        addGroupSplit,
         checklist,
         profile,
       });
@@ -291,6 +311,9 @@ export function AssistantActionChip({
           strokeWidth={1.9}
         />
       )}
+      {action.type === 'create_group_split' && (
+        <Users className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+      )}
       {action.type === 'navigate' && (
         <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
       )}
@@ -333,6 +356,8 @@ export function AssistantActionGroup({
     updateProfile,
     postCohortMessage,
     deleteCohortMessage,
+    addGroupSplit,
+    deleteGroupSplit,
     checklist,
     profile,
   } = useTripStore();
@@ -346,6 +371,7 @@ export function AssistantActionGroup({
     .filter((idx) => idx !== -1);
 
   const hasMultiAction = mutatingIndices.length >= 2;
+  const hasAnyMutating = mutatingIndices.length >= 1;
   const pendingIndices = mutatingIndices.filter((idx) => !appliedMap[idx]);
   const appliedIndices = mutatingIndices.filter((idx) => Boolean(appliedMap[idx]));
 
@@ -364,6 +390,7 @@ export function AssistantActionGroup({
         setChecklistItemDone,
         updateProfile,
         postCohortMessage,
+        addGroupSplit,
         checklist,
         profile,
       });
@@ -388,6 +415,7 @@ export function AssistantActionGroup({
       setChecklistItemDone,
       updateProfile,
       postCohortMessage,
+      addGroupSplit,
       checklist,
       profile,
     };
@@ -440,6 +468,9 @@ export function AssistantActionGroup({
               await deleteCohortMessage(rec.createdId);
             }
             break;
+          case 'create_group_split':
+            deleteGroupSplit(rec.createdId);
+            break;
         }
       }
       setAppliedMap({});
@@ -452,9 +483,9 @@ export function AssistantActionGroup({
 
   return (
     <div className="space-y-2.5 w-full">
-      {hasMultiAction && (
+      {(hasMultiAction || appliedIndices.length > 0 || undoneNotice) && (
         <div className="flex flex-wrap items-center gap-2">
-          {pendingIndices.length > 0 && (
+          {hasMultiAction && pendingIndices.length > 0 && (
             <button
               type="button"
               disabled={busyBatch}
@@ -481,7 +512,7 @@ export function AssistantActionGroup({
             </button>
           )}
 
-          {pendingIndices.length === 0 && appliedIndices.length > 0 && (
+          {hasMultiAction && pendingIndices.length === 0 && appliedIndices.length > 0 && (
             <span className="text-xs text-[var(--text-muted)] inline-flex items-center gap-1.5">
               <Check
                 className="w-3.5 h-3.5 shrink-0"
@@ -494,7 +525,7 @@ export function AssistantActionGroup({
 
           {undoneNotice && appliedIndices.length === 0 && (
             <span role="status" className="text-xs text-[var(--text-muted)]">
-              All updates undone
+              {hasMultiAction ? 'All updates undone' : 'Update undone'}
             </span>
           )}
         </div>
@@ -512,13 +543,13 @@ export function AssistantActionGroup({
               onNavigateTab={onNavigateTab}
               onCloseDrawer={onCloseDrawer}
               controlledDoneLabel={
-                hasMultiAction && isMutating
+                hasAnyMutating && isMutating
                   ? appliedMap[idx]?.doneLabel ?? null
                   : undefined
               }
-              busy={hasMultiAction && isMutating ? busyBatch : false}
+              busy={hasAnyMutating && isMutating ? busyBatch : false}
               onExecuteControlled={
-                hasMultiAction && isMutating
+                hasAnyMutating && isMutating
                   ? () => void executeSingleIndex(idx)
                   : undefined
               }

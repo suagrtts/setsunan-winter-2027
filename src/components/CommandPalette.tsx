@@ -6,6 +6,7 @@ import {
   Coins,
   CreditCard,
   Languages,
+  LocateFixed,
   LogOut,
   MapPin,
   MessageSquare,
@@ -18,6 +19,7 @@ import {
   Signpost,
   Sun,
   TrainFront,
+  Users,
   Volume2,
   Wallet,
   X,
@@ -44,7 +46,7 @@ interface PaletteItem {
   meta?: string;
   searchText: string;
   speakJp?: string;
-  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant' | 'home_gps' | 'signage' | 'coins' | 'camera' | 'journal' | 'speech' | 'basket';
+  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant' | 'home_gps' | 'signage' | 'coins' | 'camera' | 'journal' | 'speech' | 'basket' | 'checkin' | 'splitwise';
   onSelect: () => void;
 }
 
@@ -201,6 +203,44 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         onSelect: () => {
           closeCommandPalette();
           openPresentationCoach();
+        },
+      },
+      {
+        id: 'act-group-checkin',
+        group: 'Quick Actions',
+        title: 'Check In on Kansai Map ("I\'m at...")',
+        subtitle: 'Drop a 2-hour pin on the live rail map so classmates know where you are',
+        meta: 'Map',
+        searchText: 'check in checkin where is the group map beacon pin dorm dotonbori umeda kyoto setsunan live location',
+        icon: 'checkin',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('transit');
+          window.setTimeout(() => {
+            document.getElementById('group-checkin-bar')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'start',
+            });
+          }, 120);
+        },
+      },
+      {
+        id: 'act-group-settle-up',
+        group: 'Quick Actions',
+        title: '12-Student Group Splitwise & GCash Settle-Up',
+        subtitle: 'Log shared group bills and simplify IOUs into minimum GCash transfers',
+        meta: 'Splitwise',
+        searchText: '12 student group splitwise gcash settle up shared bill iou transfer owe paid by',
+        icon: 'splitwise',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('budget');
+          window.setTimeout(() => {
+            document.getElementById('group-settle-up')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'start',
+            });
+          }, 120);
         },
       },
       {
@@ -512,6 +552,10 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         return <Mic className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       case 'basket':
         return <ShoppingBag className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'checkin':
+        return <LocateFixed className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'splitwise':
+        return <Users className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       default:
         return <CreditCard className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
     }

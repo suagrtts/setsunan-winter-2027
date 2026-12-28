@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ExternalLink, Maximize2, MessageSquare } from 'lucide-react';
 import { KEY_LOCATIONS } from '../../data/tripData';
-import { useTripStore } from '../../lib/store';
+import { useTripStore, type GroupCheckInItem } from '../../lib/store';
 import type { KanjiLocationKey } from './KanjiAddressModal';
+import { formatRemainingTime } from './GroupCheckInBar';
 
 interface MapNode {
   id: string;
@@ -276,17 +277,46 @@ const MAP_NODES: MapNode[] = [
 
 interface KansaiRailMapProps {
   onOpenKanjiCard: (key: KanjiLocationKey) => void;
+  focusNodeId?: string | null;
 }
 
-export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
+function getBadgeText(checkins: GroupCheckInItem[]): string {
+  if (checkins.length > 1) return String(checkins.length);
+  const name = checkins[0]?.displayName.trim() || 'S';
+  return name.slice(0, 1).toUpperCase();
+}
+
+export function KansaiRailMap({
+  onOpenKanjiCard,
+  focusNodeId,
+}: KansaiRailMapProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { fxRate, openAssistant } = useTripStore();
+  const { fxRate, openAssistant, groupCheckins } = useTripStore();
   const [selectedId, setSelectedId] = useState<string>('setsunan');
+
+  useEffect(() => {
+    if (focusNodeId && MAP_NODES.some((n) => n.id === focusNodeId)) {
+      setSelectedId(focusNodeId);
+    }
+  }, [focusNodeId]);
+
+  const checkinsByNode = useMemo(() => {
+    const map: Record<string, GroupCheckInItem[]> = {};
+    const now = Date.now();
+    for (const item of groupCheckins) {
+      if (new Date(item.expiresAt).getTime() <= now) continue;
+      if (!map[item.nodeId]) map[item.nodeId] = [];
+      map[item.nodeId].push(item);
+    }
+    return map;
+  }, [groupCheckins]);
 
   const selectedNode = useMemo(
     () => MAP_NODES.find((n) => n.id === selectedId) ?? MAP_NODES[0],
     [selectedId]
   );
+
+  const selectedNodeCheckins = checkinsByNode[selectedNode.id] ?? [];
 
   const selectedPhp =
     selectedNode.fareJpy && selectedNode.fareJpy > 0
@@ -459,6 +489,15 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
           {MAP_NODES.map((node) => {
             const isSelected = node.id === selectedNode.id;
             const isHub = Boolean(node.isHub);
+            const nodeCheckins = checkinsByNode[node.id] ?? [];
+            const badgePos =
+              node.labelPos === 'top'
+                ? { x: node.x + 14, y: node.y + 11 }
+                : node.labelPos === 'bottom'
+                  ? { x: node.x + 14, y: node.y - 12 }
+                  : node.labelPos === 'left'
+                    ? { x: node.x + 14, y: node.y - 11 }
+                    : { x: node.x - 15, y: node.y - 11 };
 
             const textOffset =
               node.labelPos === 'top'
@@ -547,6 +586,33 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
                     r="2.2"
                     fill="var(--ink-solid-fg)"
                   />
+                )}
+
+                {/* Live Classmate Check-In Monochrome Beacon */}
+                {nodeCheckins.length > 0 && (
+                  <g
+                    data-testid={`map-checkin-beacon-${node.id}`}
+                    aria-label={`${nodeCheckins.length} checked in at ${node.label}`}
+                  >
+                    <circle
+                      cx={badgePos.x}
+                      cy={badgePos.y}
+                      r="9.5"
+                      fill="var(--ink-solid-bg)"
+                      stroke="var(--bg-surface)"
+                      strokeWidth="2"
+                    />
+                    <text
+                      x={badgePos.x}
+                      y={badgePos.y + 3.5}
+                      textAnchor="middle"
+                      fill="var(--ink-solid-fg)"
+                      fontSize="9.5"
+                      fontWeight="700"
+                    >
+                      {getBadgeText(nodeCheckins)}
+                    </text>
+                  </g>
                 )}
 
                 {/* Label */}
@@ -647,6 +713,35 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5">
               {selectedNode.routeLine}
             </p>
+
+            {selectedNodeCheckins.length > 0 && (
+              <div className="pt-2.5 mt-2 border-t border-[var(--border-subtle)] space-y-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Checked in here now
+                </div>
+                <ul className="space-y-1">
+                  {selectedNodeCheckins.map((c) => (
+                    <li
+                      key={c.userId}
+                      className="text-xs text-[var(--text-primary)] flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                    >
+                      <span className="font-semibold">{c.displayName}</span>
+                      {c.note && (
+                        <span className="text-[var(--text-secondary)]">
+                          — {c.note}
+                        </span>
+                      )}
+                      {c.openToJoin && (
+                        <span className="chip-neutral">Open to join</span>
+                      )}
+                      <span className="font-mono-data text-[11px] text-[var(--text-muted)] tabular-nums">
+                        {formatRemainingTime(c.expiresAt, Date.now())}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">

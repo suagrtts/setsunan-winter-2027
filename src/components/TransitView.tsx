@@ -26,6 +26,7 @@ import {
 } from './transit/KanjiAddressModal';
 import { CommuteCalculator } from './transit/CommuteCalculator';
 import { KansaiRailMap } from './transit/KansaiRailMap';
+import { GroupCheckInBar } from './transit/GroupCheckInBar';
 
 type RouteTab = 'arrival' | 'commute' | 'freetime';
 type AreaFilter = 'All' | FreeTimeRoute['area'];
@@ -140,6 +141,7 @@ export function TransitView() {
   const [showAllFreeTimeRoutes, setShowAllFreeTimeRoutes] = useState(false);
   const [showNeighborhood, setShowNeighborhood] = useState(false);
   const [kanjiModalKey, setKanjiModalKey] = useState<KanjiLocationKey | null>(null);
+  const [focusedMapNodeId, setFocusedMapNodeId] = useState<string | null>(null);
 
   const filteredRoutes = useMemo(() => {
     if (areaFilter === 'All') return FREE_TIME_ROUTES;
@@ -186,8 +188,14 @@ export function TransitView() {
         </div>
       </div>
 
+      {/* Live "Where's the Group?" Check-In Bar */}
+      <GroupCheckInBar onSelectMapNode={(nodeId) => setFocusedMapNodeId(nodeId)} />
+
       {/* Interactive SVG Kansai Rail & Commute Map */}
-      <KansaiRailMap onOpenKanjiCard={(key) => setKanjiModalKey(key)} />
+      <KansaiRailMap
+        focusNodeId={focusedMapNodeId}
+        onOpenKanjiCard={(key) => setKanjiModalKey(key)}
+      />
 
       {/* Show to Driver or Staff Cards */}
       <section

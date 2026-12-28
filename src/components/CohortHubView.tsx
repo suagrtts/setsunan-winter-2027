@@ -19,6 +19,7 @@ import {
   type CohortMessageItem,
   type CohortTag,
 } from '../lib/store';
+import { GroupCheckInBar } from './transit/GroupCheckInBar';
 
 type FilterTag = 'All' | 'Flights' | 'Meetup' | 'Food' | 'Question';
 
@@ -365,6 +366,9 @@ export function CohortHubView() {
           Posting as <span className="text-[var(--text-primary)]">{signedInLabel}</span>
         </p>
       </div>
+
+      {/* Live Classmate Map Check-Ins (Compact) */}
+      <GroupCheckInBar compact />
 
       {/* Asymmetrical 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -12,6 +12,8 @@ import type {
   ChecklistStateItem,
   DayNoteItem,
   ExpenseItem,
+  GroupCheckInItem,
+  GroupSplitItem,
   JournalEntry,
   PackingItem,
   PollVoteItem,
@@ -19,6 +21,7 @@ import type {
 } from './store';
 import type { LiveWeatherData } from './liveData';
 import { getAmbientContext } from './ambientContext';
+import { computeGroupSettleUp } from './settleUp';
 
 export interface TripAiContextSnapshot {
   activeTab: AppTab;
@@ -32,6 +35,8 @@ export interface TripAiContextSnapshot {
   includeUsj: boolean;
   dayNotes: DayNoteItem[];
   journalEntries?: JournalEntry[];
+  groupSplits?: GroupSplitItem[];
+  groupCheckins?: GroupCheckInItem[];
   pollVotes: PollVoteItem[];
   liveWeather: LiveWeatherData | null;
 }
@@ -66,6 +71,8 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
     includeUsj,
     dayNotes,
     journalEntries = [],
+    groupSplits = [],
+    groupCheckins = [],
     pollVotes,
     liveWeather,
   } = snapshot;
@@ -162,6 +169,41 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
           .join('\n')
       : 'No nightly recaps recorded yet.';
 
+  // Active non-expired classmate map check-ins
+  const nowMs = Date.now();
+  const activeCheckins = groupCheckins.filter((c) => {
+    const expMs = Date.parse(c.expiresAt);
+    return Number.isFinite(expMs) && expMs > nowMs;
+  });
+  const activeCheckinLines =
+    activeCheckins.length > 0
+      ? activeCheckins
+          .slice(0, 15)
+          .map((c) => {
+            const minsLeft = Math.max(1, Math.round((Date.parse(c.expiresAt) - nowMs) / 60_000));
+            return `- ${c.displayName} @ ${c.nodeId}${c.note ? ` ("${c.note}")` : ''}${c.openToJoin ? ' [open to join]' : ''} (${minsLeft}m left)`;
+          })
+          .join('\n')
+      : 'No active classmate check-ins right now.';
+
+  // Unsettled 12-student shared group splits & settle-up summary
+  const settleUp = computeGroupSettleUp(groupSplits, fxRate);
+  const groupSplitSummary =
+    settleUp.activeSplitCount > 0
+      ? [
+          `${settleUp.activeSplitCount} active shared bill(s) totaling ¥${settleUp.totalActiveJpy.toLocaleString()} (~₱${settleUp.totalActivePhp.toLocaleString()}).`,
+          settleUp.transfers.length > 0
+            ? `Simplified transfers (${settleUp.transfers.length}): ${settleUp.transfers
+                .slice(0, 8)
+                .map(
+                  (t) =>
+                    `${t.from} -> ${t.to} ¥${t.amountJpy.toLocaleString()} (~₱${t.amountPhp.toLocaleString()})`
+                )
+                .join('; ')}`
+            : 'All active bills balanced (0 transfers needed).',
+        ].join(' ')
+      : 'No unsettled group splits right now.';
+
   let visitedSpotsCount = 0;
   try {
     const rawVisited = window.localStorage.getItem('w27_visited_spots_v1');
@@ -223,6 +265,8 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
     `13-DAY OFFICIAL TIMETABLE & FREE-TIME PLAN:\n${timetableLines}`,
     ``,
     `JAN 24 GROUP POLL: ${pollSummary}`,
+    `LIVE CLASSMATE MAP CHECK-INS (${activeCheckins.length} active):\n${activeCheckinLines}`,
+    `12-STUDENT GROUP SPLITWISE & GCASH SETTLE-UP: ${groupSplitSummary}`,
     `STUDENT'S CUSTOM DAY NOTES:\n${dayNoteLines}`,
     `NIGHTLY VOICE JOURNAL RECAPS (${journalEntries.length}/13 days, ${visitedSpotsCount} afternoon spots checked off):\n${journalLines}`,
   ].join('\n');

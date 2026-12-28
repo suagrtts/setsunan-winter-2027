@@ -27,6 +27,10 @@ import {
   readCachedWeather,
   type LiveWeatherData,
 } from './liveData';
+import type { GroupSplitItem } from './settleUp';
+
+export type { GroupSplitItem } from './settleUp';
+export type MultiplayerSyncMode = 'cloud' | 'local_preview';
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 export type ThemeMode = 'light' | 'dark';
@@ -158,6 +162,80 @@ export interface NewCohortMessageInput {
   tag: CohortTag;
   body: string;
   flightInfo?: string;
+}
+
+export interface NewGroupSplitInput {
+  title: string;
+  paidByName: string;
+  amountJpy: number;
+  participants: string[];
+  spentDate?: string;
+  notes?: string;
+}
+
+export interface GroupCheckInItem {
+  userId: string;
+  displayName: string;
+  nodeId: string;
+  note: string;
+  openToJoin: boolean;
+  expiresAt: string;
+  updatedAt: string;
+  isLocalOnly?: boolean;
+}
+
+export interface SetCheckInInput {
+  nodeId: string;
+  note?: string;
+  openToJoin?: boolean;
+  expiresAt?: string;
+  durationMinutes?: number;
+  displayName?: string;
+}
+
+function isMissingTableError(
+  error: { code?: string; message?: string; details?: string; status?: number } | null | undefined,
+  httpStatus?: number
+): boolean {
+  if (!error && httpStatus !== 404) return false;
+  const code = (error?.code ?? '').toUpperCase();
+  const msg = `${error?.message ?? ''} ${error?.details ?? ''}`.toLowerCase();
+  return (
+    httpStatus === 404 ||
+    error?.status === 404 ||
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    code === 'PGRST204' ||
+    msg.includes('could not find the table') ||
+    msg.includes('schema cache') ||
+    msg.includes('does not exist')
+  );
+}
+
+function getLocalSplitsKey(userId: string): string {
+  return `w27_group_splits_local_v1_${userId}`;
+}
+
+function getLocalCheckinsKey(userId: string): string {
+  return `w27_checkins_local_v1_${userId}`;
+}
+
+function dedupeNames(names: string[], fallbackName: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 20) break;
+  }
+  if (out.length === 0) {
+    out.push(fallbackName.trim().slice(0, 60) || 'Student');
+  }
+  return out;
 }
 
 const STORAGE_KEYS = {
@@ -425,6 +503,20 @@ interface TripStoreValue {
     input: NewCohortMessageInput
   ) => Promise<{ mode: 'cloud' | 'local'; id?: string; error?: string }>;
   deleteCohortMessage: (id: string) => Promise<void>;
+
+  // Pack C: 12-Student Shared Group Splits (Trip Splitwise)
+  groupSplits: GroupSplitItem[];
+  groupSplitsSyncMode: MultiplayerSyncMode;
+  addGroupSplit: (input: NewGroupSplitInput) => string;
+  toggleGroupSplitSettled: (id: string) => void;
+  deleteGroupSplit: (id: string) => void;
+
+  // Pack C: Live "Where's the Group?" Map Check-In Beacons
+  groupCheckins: GroupCheckInItem[];
+  myCheckin: GroupCheckInItem | null;
+  checkinsSyncMode: MultiplayerSyncMode;
+  setMyCheckin: (input: SetCheckInInput) => Promise<void>;
+  clearMyCheckin: () => Promise<void>;
 }
 
 const TripStoreContext = createContext<TripStoreValue | null>(null);
@@ -520,6 +612,22 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     readJson<CohortMessageItem[]>(STORAGE_KEYS.localCohortMessages, [])
   );
   const [cohortLoading, setCohortLoading] = useState(false);
+
+  // Pack C Multiplayer state (12-Student Group Splits & Live Check-In Beacons)
+  const [groupSplits, setGroupSplits] = useState<GroupSplitItem[]>([]);
+  const [groupSplitsSyncMode, setGroupSplitsSyncMode] = useState<MultiplayerSyncMode>(() =>
+    isSupabaseConfigured ? 'cloud' : 'local_preview'
+  );
+  const groupSplitsSyncModeRef = useRef<MultiplayerSyncMode>(groupSplitsSyncMode);
+  groupSplitsSyncModeRef.current = groupSplitsSyncMode;
+
+  const [rawGroupCheckins, setRawGroupCheckins] = useState<GroupCheckInItem[]>([]);
+  const [checkinsSyncMode, setCheckinsSyncMode] = useState<MultiplayerSyncMode>(() =>
+    isSupabaseConfigured ? 'cloud' : 'local_preview'
+  );
+  const checkinsSyncModeRef = useRef<MultiplayerSyncMode>(checkinsSyncMode);
+  checkinsSyncModeRef.current = checkinsSyncMode;
+  const [checkinNowMs, setCheckinNowMs] = useState<number>(() => Date.now());
 
   const guestVoterIdRef = useRef<string>(getOrCreateGuestVoterId());
   const activeVoterId = user?.id ?? guestVoterIdRef.current;
@@ -890,6 +998,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       } else {
         setCloudCohortMessages([]);
         setPollVotes([]);
+        setGroupSplits([]);
+        setRawGroupCheckins([]);
+        setJournalEntries([]);
         setSyncStatus('local');
       }
     });
@@ -929,6 +1040,206 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       void client.removeChannel(channel);
     };
   }, [fetchPublicCohortData, user]);
+
+  // Pack C: Fetch 12-Student Group Splits & Check-Ins + Realtime ONLY when signed in,
+  // with silent zero-error fallback to per-user localStorage if 003 SQL migration isn't run yet.
+  const fetchPackCMultiplayer = useCallback(
+    async (
+      signedInUser: User,
+      opts?: { splitsOnly?: boolean; checkinsOnly?: boolean }
+    ): Promise<{ splitsCloud: boolean; checkinsCloud: boolean }> => {
+      if (!isSupabaseConfigured || !supabase) {
+        if (!opts?.checkinsOnly) {
+          setGroupSplitsSyncMode('local_preview');
+          const savedSplits = readJson<GroupSplitItem[]>(getLocalSplitsKey(signedInUser.id), []);
+          setGroupSplits(Array.isArray(savedSplits) ? savedSplits : []);
+        }
+        if (!opts?.splitsOnly) {
+          setCheckinsSyncMode('local_preview');
+          const savedCheckins = readJson<GroupCheckInItem[]>(
+            getLocalCheckinsKey(signedInUser.id),
+            []
+          );
+          const nowMs = Date.now();
+          setRawGroupCheckins(
+            Array.isArray(savedCheckins)
+              ? savedCheckins.filter((c) => Date.parse(c.expiresAt) > nowMs)
+              : []
+          );
+          setCheckinNowMs(nowMs);
+        }
+        return { splitsCloud: false, checkinsCloud: false };
+      }
+
+      let splitsCloud = groupSplitsSyncModeRef.current === 'cloud';
+      let checkinsCloud = checkinsSyncModeRef.current === 'cloud';
+
+      const loadSplits = async () => {
+        if (opts?.checkinsOnly) return;
+        try {
+          const res = await supabase!
+            .from('w27_group_splits')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(120);
+
+          if (res.error) {
+            if (isMissingTableError(res.error, res.status)) {
+              splitsCloud = false;
+              setGroupSplitsSyncMode('local_preview');
+              const localSaved = readJson<GroupSplitItem[]>(
+                getLocalSplitsKey(signedInUser.id),
+                []
+              );
+              setGroupSplits(Array.isArray(localSaved) ? localSaved : []);
+            }
+            return;
+          }
+
+          splitsCloud = true;
+          setGroupSplitsSyncMode('cloud');
+          const mapped: GroupSplitItem[] = (res.data ?? []).map((row) => ({
+            id: row.id,
+            createdBy: row.created_by,
+            title: row.title,
+            paidByName: row.paid_by_name,
+            amountJpy: Number(row.amount_jpy ?? 0),
+            participants: Array.isArray(row.participants) ? row.participants : [],
+            spentDate: row.spent_date ?? row.created_at.slice(0, 10),
+            notes: row.notes ?? '',
+            isSettled: Boolean(row.is_settled),
+            createdAt: row.created_at,
+            isLocalOnly: false,
+          }));
+          setGroupSplits(mapped);
+        } catch {
+          splitsCloud = false;
+          setGroupSplitsSyncMode('local_preview');
+          const localSaved = readJson<GroupSplitItem[]>(getLocalSplitsKey(signedInUser.id), []);
+          setGroupSplits(Array.isArray(localSaved) ? localSaved : []);
+        }
+      };
+
+      const loadCheckins = async () => {
+        if (opts?.splitsOnly) return;
+        try {
+          const nowIso = new Date().toISOString();
+          const res = await supabase!
+            .from('w27_checkins')
+            .select('*')
+            .gt('expires_at', nowIso)
+            .order('updated_at', { ascending: false })
+            .limit(40);
+
+          if (res.error) {
+            if (isMissingTableError(res.error, res.status)) {
+              checkinsCloud = false;
+              setCheckinsSyncMode('local_preview');
+              const localSaved = readJson<GroupCheckInItem[]>(
+                getLocalCheckinsKey(signedInUser.id),
+                []
+              );
+              const nowMs = Date.now();
+              setRawGroupCheckins(
+                Array.isArray(localSaved)
+                  ? localSaved.filter((c) => Date.parse(c.expiresAt) > nowMs)
+                  : []
+              );
+              setCheckinNowMs(nowMs);
+            }
+            return;
+          }
+
+          checkinsCloud = true;
+          setCheckinsSyncMode('cloud');
+          const mapped: GroupCheckInItem[] = (res.data ?? []).map((row) => ({
+            userId: row.user_id,
+            displayName: row.display_name,
+            nodeId: row.node_id,
+            note: row.note ?? '',
+            openToJoin: Boolean(row.open_to_join),
+            expiresAt: row.expires_at,
+            updatedAt: row.updated_at,
+            isLocalOnly: false,
+          }));
+          setRawGroupCheckins(mapped);
+          setCheckinNowMs(Date.now());
+        } catch {
+          checkinsCloud = false;
+          setCheckinsSyncMode('local_preview');
+          const localSaved = readJson<GroupCheckInItem[]>(
+            getLocalCheckinsKey(signedInUser.id),
+            []
+          );
+          const nowMs = Date.now();
+          setRawGroupCheckins(
+            Array.isArray(localSaved)
+              ? localSaved.filter((c) => Date.parse(c.expiresAt) > nowMs)
+              : []
+          );
+          setCheckinNowMs(nowMs);
+        }
+      };
+
+      await Promise.all([loadSplits(), loadCheckins()]);
+      return { splitsCloud, checkinsCloud };
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!user) {
+      setGroupSplits([]);
+      setRawGroupCheckins([]);
+      return;
+    }
+
+    let cancelled = false;
+    let activeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+    const client = supabase;
+
+    void fetchPackCMultiplayer(user).then(({ splitsCloud, checkinsCloud }) => {
+      if (cancelled || !client || !isSupabaseConfigured) return;
+      if (!splitsCloud && !checkinsCloud) return;
+
+      let channel = client.channel('w27-packc-realtime');
+      if (splitsCloud) {
+        channel = channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'w27_group_splits' },
+          () => {
+            void fetchPackCMultiplayer(user, { splitsOnly: true });
+          }
+        );
+      }
+      if (checkinsCloud) {
+        channel = channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'w27_checkins' },
+          () => {
+            void fetchPackCMultiplayer(user, { checkinsOnly: true });
+          }
+        );
+      }
+      activeChannel = channel.subscribe();
+    });
+
+    return () => {
+      cancelled = true;
+      if (activeChannel && client) {
+        void client.removeChannel(activeChannel);
+      }
+    };
+  }, [fetchPackCMultiplayer, user]);
+
+  // Periodically prune expired check-ins reactively every 30s while active
+  useEffect(() => {
+    if (!user || rawGroupCheckins.length === 0) return;
+    const timer = window.setInterval(() => {
+      setCheckinNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [rawGroupCheckins.length, user]);
 
   // Auth methods
   const signInWithPassword = useCallback(async (email: string, password: string) => {
@@ -1019,6 +1330,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setReportModalOpen(false);
     setPresentationCoachOpen(false);
     setJournalEntries([]);
+    setGroupSplits([]);
+    setRawGroupCheckins([]);
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
@@ -1601,6 +1914,295 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  // Pack C: 12-Student Group Splits (Trip Splitwise) actions
+  const addGroupSplit = useCallback(
+    (input: NewGroupSplitInput): string => {
+      const title = input.title.trim().slice(0, 120);
+      const amountJpy = Math.round((Number(input.amountJpy) || 0) * 100) / 100;
+      if (!title || !Number.isFinite(amountJpy) || amountJpy <= 0) return '';
+
+      const fallbackName = (profile.displayName || user?.email?.split('@')[0] || 'Student').slice(
+        0,
+        80
+      );
+      const paidByName = (input.paidByName?.trim() || fallbackName).slice(0, 80);
+      const participants = dedupeNames(input.participants ?? [], paidByName);
+      const spentDate = (input.spentDate?.trim() || new Date().toISOString().slice(0, 10)).slice(
+        0,
+        20
+      );
+      const notes = (input.notes ?? '').trim().slice(0, 240);
+
+      const id = makeUuid();
+      const createdAt = new Date().toISOString();
+      const isCloudTarget =
+        Boolean(user && supabase && isSupabaseConfigured) &&
+        groupSplitsSyncModeRef.current === 'cloud';
+
+      const newItem: GroupSplitItem = {
+        id,
+        createdBy: user?.id ?? null,
+        title,
+        paidByName,
+        amountJpy,
+        participants,
+        spentDate,
+        notes,
+        isSettled: false,
+        createdAt,
+        isLocalOnly: !isCloudTarget,
+      };
+
+      setGroupSplits((prev) => {
+        const next = [newItem, ...prev];
+        if (!isCloudTarget && user) {
+          writeJson(getLocalSplitsKey(user.id), next);
+        }
+        return next;
+      });
+
+      if (isCloudTarget && user && supabase) {
+        const signedInUser = user;
+        void supabase
+          .from('w27_group_splits')
+          .insert({
+            id: newItem.id,
+            created_by: signedInUser.id,
+            title: newItem.title,
+            paid_by_name: newItem.paidByName,
+            amount_jpy: newItem.amountJpy,
+            participants: newItem.participants,
+            spent_date: newItem.spentDate || null,
+            notes: newItem.notes || null,
+            is_settled: false,
+          })
+          .then(({ error, status }) => {
+            if (!error) return;
+            if (isMissingTableError(error, status)) {
+              setGroupSplitsSyncMode('local_preview');
+              setGroupSplits((prev) => {
+                const updated = prev.map((s) =>
+                  s.id === newItem.id ? { ...s, isLocalOnly: true } : s
+                );
+                writeJson(getLocalSplitsKey(signedInUser.id), updated);
+                return updated;
+              });
+            }
+          });
+      }
+
+      return id;
+    },
+    [profile.displayName, user]
+  );
+
+  const toggleGroupSplitSettled = useCallback(
+    (id: string) => {
+      let nextSettled = false;
+      const isCloudTarget =
+        Boolean(user && supabase && isSupabaseConfigured) &&
+        groupSplitsSyncModeRef.current === 'cloud';
+
+      setGroupSplits((prev) => {
+        const next = prev.map((item) => {
+          if (item.id !== id) return item;
+          nextSettled = !item.isSettled;
+          return { ...item, isSettled: nextSettled };
+        });
+        if (!isCloudTarget && user) {
+          writeJson(getLocalSplitsKey(user.id), next);
+        }
+        return next;
+      });
+
+      if (isCloudTarget && user && supabase) {
+        const signedInUser = user;
+        void supabase
+          .from('w27_group_splits')
+          .update({ is_settled: nextSettled })
+          .eq('id', id)
+          .then(({ error, status }) => {
+            if (!error) return;
+            if (isMissingTableError(error, status)) {
+              setGroupSplitsSyncMode('local_preview');
+              setGroupSplits((prev) => {
+                writeJson(getLocalSplitsKey(signedInUser.id), prev);
+                return prev;
+              });
+            }
+          });
+      }
+    },
+    [user]
+  );
+
+  const deleteGroupSplit = useCallback(
+    (id: string) => {
+      const isCloudTarget =
+        Boolean(user && supabase && isSupabaseConfigured) &&
+        groupSplitsSyncModeRef.current === 'cloud';
+
+      setGroupSplits((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (!isCloudTarget && user) {
+          writeJson(getLocalSplitsKey(user.id), next);
+        }
+        return next;
+      });
+
+      if (isCloudTarget && user && supabase) {
+        const signedInUser = user;
+        void supabase
+          .from('w27_group_splits')
+          .delete()
+          .eq('id', id)
+          .then(({ error, status }) => {
+            if (!error) return;
+            if (isMissingTableError(error, status)) {
+              setGroupSplitsSyncMode('local_preview');
+              setGroupSplits((prev) => {
+                writeJson(getLocalSplitsKey(signedInUser.id), prev);
+                return prev;
+              });
+            }
+          });
+      }
+    },
+    [user]
+  );
+
+  // Pack C: Live "Where's the Group?" Map Check-In Beacons
+  const groupCheckins = useMemo<GroupCheckInItem[]>(() => {
+    return rawGroupCheckins
+      .filter((item) => {
+        const expMs = Date.parse(item.expiresAt);
+        return Number.isFinite(expMs) && expMs > checkinNowMs;
+      })
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  }, [checkinNowMs, rawGroupCheckins]);
+
+  const myCheckin = useMemo<GroupCheckInItem | null>(() => {
+    if (!user) return null;
+    return groupCheckins.find((item) => item.userId === user.id) ?? null;
+  }, [groupCheckins, user]);
+
+  const setMyCheckin = useCallback(
+    async (input: SetCheckInInput): Promise<void> => {
+      if (!user) return;
+      const nodeId = input.nodeId.trim().slice(0, 40);
+      if (!nodeId) return;
+
+      const displayName = (
+        input.displayName?.trim() ||
+        profile.displayName ||
+        user.email?.split('@')[0] ||
+        'Student'
+      ).slice(0, 80);
+      const note = (input.note ?? '').trim().slice(0, 120);
+      const openToJoin = input.openToJoin ?? true;
+      const durationMs = Math.max(5, Math.min(720, input.durationMinutes ?? 120)) * 60_000;
+      const nowMs = Date.now();
+      const parsedExplicit = input.expiresAt ? Date.parse(input.expiresAt) : NaN;
+      const expiresAt =
+        Number.isFinite(parsedExplicit) && parsedExplicit > nowMs
+          ? new Date(parsedExplicit).toISOString()
+          : new Date(nowMs + durationMs).toISOString();
+      const updatedAt = new Date(nowMs).toISOString();
+
+      const isCloudTarget =
+        Boolean(supabase && isSupabaseConfigured) && checkinsSyncModeRef.current === 'cloud';
+
+      const nextCheckin: GroupCheckInItem = {
+        userId: user.id,
+        displayName,
+        nodeId,
+        note,
+        openToJoin,
+        expiresAt,
+        updatedAt,
+        isLocalOnly: !isCloudTarget,
+      };
+
+      setCheckinNowMs(nowMs);
+      setRawGroupCheckins((prev) => {
+        const next = [
+          nextCheckin,
+          ...prev.filter((c) => c.userId !== user.id && Date.parse(c.expiresAt) > nowMs),
+        ];
+        if (!isCloudTarget) {
+          writeJson(getLocalCheckinsKey(user.id), next);
+        }
+        return next;
+      });
+
+      if (isCloudTarget && supabase) {
+        try {
+          const { error, status } = await supabase.from('w27_checkins').upsert(
+            {
+              user_id: user.id,
+              display_name: displayName,
+              node_id: nodeId,
+              note: note || null,
+              open_to_join: openToJoin,
+              expires_at: expiresAt,
+              updated_at: updatedAt,
+            },
+            { onConflict: 'user_id' }
+          );
+          if (error && isMissingTableError(error, status)) {
+            setCheckinsSyncMode('local_preview');
+            setRawGroupCheckins((prev) => {
+              const updated = prev.map((c) =>
+                c.userId === user.id ? { ...c, isLocalOnly: true } : c
+              );
+              writeJson(getLocalCheckinsKey(user.id), updated);
+              return updated;
+            });
+          }
+        } catch {
+          setCheckinsSyncMode('local_preview');
+          setRawGroupCheckins((prev) => {
+            const updated = prev.map((c) =>
+              c.userId === user.id ? { ...c, isLocalOnly: true } : c
+            );
+            writeJson(getLocalCheckinsKey(user.id), updated);
+            return updated;
+          });
+        }
+      }
+    },
+    [profile.displayName, user]
+  );
+
+  const clearMyCheckin = useCallback(async (): Promise<void> => {
+    if (!user) return;
+    const isCloudTarget =
+      Boolean(supabase && isSupabaseConfigured) && checkinsSyncModeRef.current === 'cloud';
+
+    setRawGroupCheckins((prev) => {
+      const next = prev.filter((c) => c.userId !== user.id);
+      if (!isCloudTarget) {
+        writeJson(getLocalCheckinsKey(user.id), next);
+      }
+      return next;
+    });
+
+    if (isCloudTarget && supabase) {
+      try {
+        const { error, status } = await supabase.from('w27_checkins').delete().eq('user_id', user.id);
+        if (error && isMissingTableError(error, status)) {
+          setCheckinsSyncMode('local_preview');
+          setRawGroupCheckins((prev) => {
+            writeJson(getLocalCheckinsKey(user.id), prev);
+            return prev;
+          });
+        }
+      } catch {
+        setCheckinsSyncMode('local_preview');
+      }
+    }
+  }, [user]);
+
   const openAssistant = useCallback(
     (prefillPrompt?: string, intent?: AssistantIntent) => {
       if (typeof prefillPrompt === 'string' && prefillPrompt.trim()) {
@@ -1721,12 +2323,23 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       cohortLoading,
       postCohortMessage,
       deleteCohortMessage,
+      groupSplits,
+      groupSplitsSyncMode,
+      addGroupSplit,
+      toggleGroupSplitSettled,
+      deleteGroupSplit,
+      groupCheckins,
+      myCheckin,
+      checkinsSyncMode,
+      setMyCheckin,
+      clearMyCheckin,
     }),
     [
       activeVoterId,
       activeDayId,
       addDayNote,
       addExpense,
+      addGroupSplit,
       addPackingItem,
       assistantIntent,
       assistantOpen,
@@ -1735,10 +2348,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       authModalOpen,
       authNotice,
       castPollVote,
+      checkinsSyncMode,
       checklist,
       checkpointDeckOpen,
       clearAssistantIntent,
       clearAssistantPrefill,
+      clearMyCheckin,
       closeAssistant,
       cohortLoading,
       cohortMessages,
@@ -1747,12 +2362,16 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       deleteCohortMessage,
       deleteDayNote,
       deleteExpense,
+      deleteGroupSplit,
       deleteJournalEntry,
       deletePackingItem,
       expenses,
       flywireDrawerOpen,
       fxRate,
       getMeHomeOpen,
+      groupCheckins,
+      groupSplits,
+      groupSplitsSyncMode,
       includeUsj,
       isOffline,
       journalEntries,
@@ -1760,6 +2379,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       liveFxRate,
       liveFxUpdatedAt,
       liveWeather,
+      myCheckin,
       myVoteOption,
       openAssistant,
       packingItems,
@@ -1775,6 +2395,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       resetPackingItems,
       saveJournalEntry,
       setChecklistItemDone,
+      setMyCheckin,
       simulatedOsakaDay,
       setFxRate,
       setIncludeUsj,
@@ -1785,6 +2406,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       syncStatus,
       theme,
       toggleChecklistItem,
+      toggleGroupSplitSettled,
       togglePackingEssential,
       togglePackingItem,
       toggleTheme,
