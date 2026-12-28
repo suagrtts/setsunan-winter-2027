@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
+  BookOpen,
   CalendarDays,
   Check,
   ChevronDown,
@@ -262,6 +263,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     setSimulatedOsakaDay,
     openGetMeHome,
     openCheckpointDeck,
+    openReportModal,
   } = useTripStore();
 
   const shouldReduceMotion = useReducedMotion();
@@ -816,6 +818,14 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 </button>
                 <button
                   type="button"
+                  onClick={openReportModal}
+                  className="btn-ghost text-xs sm:text-sm"
+                >
+                  <BookOpen className="w-4 h-4 text-[var(--text-muted)]" />
+                  Night Recap & Report
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setActiveDayId(osakaModeDay.dateIso);
                     onNavigateTab('itinerary');
@@ -917,6 +927,15 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
                 >
                   <Printer className="w-4 h-4 text-[var(--text-muted)]" />
                   Pocket PDF
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openReportModal}
+                  className="btn-ghost text-xs sm:text-sm"
+                >
+                  <BookOpen className="w-4 h-4 text-[var(--text-muted)]" />
+                  Night Recap & Report
                 </button>
               </>
             )}

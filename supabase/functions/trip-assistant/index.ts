@@ -26,6 +26,30 @@ const VALID_VISION_LENSES = new Set([
   'meds',
   'train_sign',
 ]);
+const VALID_VOICE_INTENTS = new Set([
+  'ask',
+  'interpret_jp',
+  'coach_presentation',
+  'journal_recap',
+  'generate_reflection',
+]);
+const VALID_CHECKLIST_KEYS = new Set([
+  'line_naoki',
+  'visa_fee',
+  'flights_insurance',
+  'pre_survey',
+  'flywire_fee',
+  'flight_itinerary',
+  'digital_entry',
+  'final_pack',
+]);
+const VALID_COHORT_TAGS = new Set([
+  'Flights',
+  'Meetup',
+  'Food',
+  'Question',
+  'General',
+]);
 const VALID_TABS = new Set([
   'overview',
   'itinerary',
@@ -87,7 +111,12 @@ interface IncomingAudio {
 }
 
 type AssistantMode = 'fast' | 'detailed';
-type VoiceIntent = 'ask' | 'interpret_jp';
+type VoiceIntent =
+  | 'ask'
+  | 'interpret_jp'
+  | 'coach_presentation'
+  | 'journal_recap'
+  | 'generate_reflection';
 type VisionLens =
   | 'default'
   | 'appliance'
@@ -167,6 +196,35 @@ type AssistantAction =
       japanese: string;
       romaji: string;
       english: string;
+    }
+  | {
+      type: 'toggle_checklist_item';
+      label: string;
+      itemKey:
+        | 'line_naoki'
+        | 'visa_fee'
+        | 'flights_insurance'
+        | 'pre_survey'
+        | 'flywire_fee'
+        | 'flight_itinerary'
+        | 'digital_entry'
+        | 'final_pack';
+      isDone: boolean;
+    }
+  | {
+      type: 'update_flights';
+      label: string;
+      arrivalFlight?: string;
+      arrivalTime?: string;
+      departureFlight?: string;
+      departureTime?: string;
+    }
+  | {
+      type: 'post_group_message';
+      label: string;
+      tag: 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
+      body: string;
+      flightInfo?: string;
     };
 
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
@@ -258,7 +316,44 @@ function buildSystemInstruction(
       : 'Keep replies crisp, scannable, and under ~220 words (bullet points and bold key steps) unless the student asks for a longer plan.';
 
   const voiceRules: string[] = [];
-  if (hasAudio && voiceIntent === 'interpret_jp') {
+  if (voiceIntent === 'coach_presentation') {
+    voiceRules.push(
+      'JAN 28 FINAL PRESENTATION VOICE COACH (Setsunan University — Prof. Kamada & Prof. Fujimoto):',
+      hasAudio
+        ? '- Listen carefully to the student’s spoken Japanese rehearsal audio (`audio/wav`) and compare it with any script text they included.'
+        : '- Review the student’s Japanese presentation draft for their Thu, Jan 28 (9:20–10:50) Final Presentation at Setsunan University.',
+      '- Give warm, encouraging, actionable feedback structured clearly under:',
+      '  1. **Pronunciation & Long Vowels:** Cite exact Japanese words/syllables (e.g., long vowels `おう`/`えい`, double consonants `っ`, pitch clarity, clear endings).',
+      '  2. **Polite Grammar (*desu/masu*) & Natural Phrasing:** Gently suggest cleaner beginner-friendly polite Japanese phrasing where helpful.',
+      '  3. **Pacing, Timing & Confidence:** Note speed, pauses, and breathing so they sound poised in front of Prof. Kamada, Prof. Fujimoto, and 27 international students.',
+      `- IMPORTANT: Emit 1–2 \`speak_japanese\` actions inside ${META_START_MARKER} for the trickiest Japanese lines so the student can immediately shadow them aloud!`,
+      '- If the audio is silent or unclear, say so gently and invite them to re-record closer to the microphone.'
+    );
+  } else if (voiceIntent === 'journal_recap') {
+    voiceRules.push(
+      '30-SECOND NIGHTLY VOICE JOURNAL RECAP MODE:',
+      '- Listen to the student’s casual nightly voice recap (handles English, Tagalog/Taglish, Bisaya/Cebuano, or Japanese naturally).',
+      '- Turn their spoken thoughts into a crisp, clean, authentic daily journal entry in plain student English with these 3 concise sections:',
+      '  - **Day Highlight:** 1–2 sentences capturing the main experience of the day.',
+      '  - **Cultural Takeaway:** 1–2 sentences on what stood out about Japanese culture, classes, or everyday life in Osaka.',
+      '  - **Memorable Moment:** 1 crisp sentence worth remembering for their final CIT-U reflection report.',
+      '- Keep it authentic to what the student actually said — never fabricate experiences they did not mention.',
+      '- If the audio is silent or unintelligible, politely say so and invite them to record again.'
+    );
+  } else if (voiceIntent === 'generate_reflection') {
+    voiceRules.push(
+      'CIT-U POST-PROGRAM REFLECTION REPORT & 6-SLIDE OUTLINE MODE (Waiver Clause 8):',
+      '- Synthesize the student’s real trip context, nightly journal entries, visited places, Classes 1–9 (Prof. Kamada & Prof. Fujimoto), and Setsunan Winter Program 2027 excursions (Uji Jan 21, Takoyaki Jan 22, Wadaiko Jan 23, Awaji Island Jan 26, Presentation & Farewell Jan 28) into a polished, genuine, ready-to-submit **CIT-U Post-Program Reflection Report** in clean Markdown:',
+      '  1. **Title**',
+      '  2. **Executive Summary**',
+      '  3. **Cultural & Language Learnings**',
+      '  4. **Technical & Global Perspective** (connecting IT/university study abroad insights to CIT-U)',
+      '  5. **Highlights Timeline** (grounded in the student’s saved journal recaps, visited spots, and official schedule)',
+      '  6. **Conclusion**',
+      '- Immediately after the report, add a crisp **`## 6-Slide Presentation Outline`** (Slide 1 through Slide 6, 3 tight bullets per slide) tailored for sharing back with CIT-U classmates and faculty.',
+      '- Write in authentic, thoughtful college student English (never robotic or overly corporate; zero sparkle emojis; do not truncate short).'
+    );
+  } else if (hasAudio && voiceIntent === 'interpret_jp') {
     voiceRules.push(
       'LIVE OSAKA JAPANESE INTERPRETER MODE (AUDIO ATTACHED):',
       '- Listen carefully to the Japanese speech in the attached audio clip (could be a train station attendant, bus driver, restaurant server, conbini cashier, or dorm staff, including Osaka-ben).',
@@ -284,7 +379,7 @@ function buildSystemInstruction(
     "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
     '',
     'CORE RULES:',
-    '1. Ground every trip fact strictly in <trip_context> below (deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, and phrases). Whenever asked to cite or verify program details, quote exact dates, addresses, train lines, bus numbers, and Yen + PHP figures directly from <trip_context>. Never invent fake routes, prices, or deadlines.',
+    '1. Ground every trip fact strictly in <trip_context> below (deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, nightly journal recaps, and phrases). Whenever asked to cite or verify program details, quote exact dates, addresses, train lines, bus numbers, and Yen + PHP figures directly from <trip_context>. Never invent fake routes, prices, or deadlines.',
     `2. Write in warm, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
     '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
     '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
@@ -295,11 +390,15 @@ function buildSystemInstruction(
     '   - First, stream your full, natural Markdown answer directly as plain Markdown (DO NOT wrap the reply in JSON or code fences).',
     `   - Then, on a brand-new final line after your reply, ALWAYS append a single compact metadata line using these exact delimiters:`,
     `     ${META_START_MARKER}{"actions":[...],"followUps":["...","..."]}${META_END_MARKER}`,
-    '   - Keep `actions` as `[]` if no action is directly helpful (max 3 items), and provide 2 short natural `followUps` questions.',
+    '   - Keep `actions` as `[]` if no action is directly helpful (max 5 items). When a student mentions MULTIPLE items in one message or voice note (e.g., an expense + a schedule note + a checklist item + flight details + a group board post), emit ALL matching actions in `actions` so they can tap **Apply All** once!',
+    '   - Provide 2 short natural `followUps` questions.',
     '   - Supported `actions` objects (ONLY include when directly helpful right now):',
     '     * `add_expense`: `{"type":"add_expense","label":"Log ¥1,450 · Ichiran Ramen","title":"Ichiran Ramen","amountJpy":1450,"category":"Food & Meals","paymentMethod":"Cash","spentDate":"2027-01-18"}` (categories: "Program & Docs", "Flights & Insurance", "Transit", "Food & Meals", "Connectivity", "Sightseeing & Shopping"; paymentMethod: "Cash", "ICOCA", "Card", "GCash / GoTyme").',
     '     * `add_day_note`: `{"type":"add_day_note","label":"Save note to Jan 21","tripDay":"2027-01-21","title":"Matcha stop","timeSlot":"15:00","location":"Uji","notes":"..."}` (tripDay: YYYY-MM-DD between 2027-01-17 and 2027-01-29).',
     '     * `add_packing_item`: `{"type":"add_packing_item","label":"Pack Heattech gloves","title":"Heattech gloves","category":"Winter Layering","weightG":80,"bag":"carry-on","isEssential":true}` (categories: "Documents", "Winter Layering", "Tech & Power", "Toiletries & Meds", "Extras"; bag: "carry-on", "check-in", "worn").',
+    '     * `toggle_checklist_item`: `{"type":"toggle_checklist_item","label":"Mark Flywire Paid","itemKey":"flywire_fee","isDone":true}` (itemKey MUST be one of: "line_naoki", "visa_fee", "flights_insurance", "pre_survey", "flywire_fee", "flight_itinerary", "digital_entry", "final_pack").',
+    '     * `update_flights`: `{"type":"update_flights","label":"Save CEB→KIX Flight PR410","arrivalFlight":"PR410","arrivalTime":"14:35","departureFlight":"PR409","departureTime":"16:20"}` (include whichever fields the student gave; times in HH:MM 24h format when known).',
+    '     * `post_group_message`: `{"type":"post_group_message","label":"Post to Group Board","tag":"Meetup","body":"Anyone want to grab dinner near Noe at 7pm?","flightInfo":""}` (tag: "Flights", "Meetup", "Food", "Question", "General").',
     '     * `navigate`: `{"type":"navigate","label":"Open Trains & Maps","tab":"transit","dayId":"2027-01-17"}` (tab: "overview", "itinerary", "transit", "budget", "packing", "toolkit"; dayId optional).',
     '     * `speak_japanese`: `{"type":"speak_japanese","label":"Listen in Japanese","japanese":"豚肉抜きでお願いします","romaji":"Butaniku nuki de onegaishimasu","english":"No pork, please"}`.',
     '',
@@ -316,7 +415,7 @@ function sanitizeActions(raw: unknown): AssistantAction[] {
   const cleaned: AssistantAction[] = [];
 
   for (const item of raw) {
-    if (cleaned.length >= 3) break;
+    if (cleaned.length >= 5) break;
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const type = typeof obj.type === 'string' ? obj.type : '';
@@ -454,6 +553,79 @@ function sanitizeActions(raw: unknown): AssistantAction[] {
         japanese,
         romaji,
         english,
+      });
+    } else if (type === 'toggle_checklist_item') {
+      const itemKey =
+        typeof obj.itemKey === 'string' &&
+        VALID_CHECKLIST_KEYS.has(obj.itemKey.trim())
+          ? (obj.itemKey.trim() as Extract<
+              AssistantAction,
+              { type: 'toggle_checklist_item' }
+            >['itemKey'])
+          : null;
+      if (!itemKey) continue;
+      const isDone =
+        typeof obj.isDone === 'boolean' ? obj.isDone : true;
+      cleaned.push({
+        type: 'toggle_checklist_item',
+        label,
+        itemKey,
+        isDone,
+      });
+    } else if (type === 'update_flights') {
+      const arrivalFlight =
+        typeof obj.arrivalFlight === 'string' && obj.arrivalFlight.trim()
+          ? obj.arrivalFlight.trim().slice(0, 40)
+          : undefined;
+      const arrivalTime =
+        typeof obj.arrivalTime === 'string' && obj.arrivalTime.trim()
+          ? obj.arrivalTime.trim().slice(0, 20)
+          : undefined;
+      const departureFlight =
+        typeof obj.departureFlight === 'string' && obj.departureFlight.trim()
+          ? obj.departureFlight.trim().slice(0, 40)
+          : undefined;
+      const departureTime =
+        typeof obj.departureTime === 'string' && obj.departureTime.trim()
+          ? obj.departureTime.trim().slice(0, 20)
+          : undefined;
+      if (
+        !arrivalFlight &&
+        !arrivalTime &&
+        !departureFlight &&
+        !departureTime
+      ) {
+        continue;
+      }
+      cleaned.push({
+        type: 'update_flights',
+        label,
+        arrivalFlight,
+        arrivalTime,
+        departureFlight,
+        departureTime,
+      });
+    } else if (type === 'post_group_message') {
+      const body =
+        typeof obj.body === 'string' ? obj.body.trim().slice(0, 1000) : '';
+      if (!body) continue;
+      const tag =
+        typeof obj.tag === 'string' && VALID_COHORT_TAGS.has(obj.tag.trim())
+          ? (obj.tag.trim() as Extract<
+              AssistantAction,
+              { type: 'post_group_message' }
+            >['tag'])
+          : 'General';
+      const flightInfo =
+        typeof obj.flightInfo === 'string' && obj.flightInfo.trim()
+          ? obj.flightInfo.trim().slice(0, 80)
+          : undefined;
+      cleaned.push({
+        type: 'post_group_message',
+        label,
+        tag,
+        body,
+        flightInfo,
       });
     }
   }
@@ -773,7 +945,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   const voiceIntent: VoiceIntent =
-    payload.voiceIntent === 'interpret_jp' ? 'interpret_jp' : 'ask';
+    typeof payload.voiceIntent === 'string' &&
+    VALID_VOICE_INTENTS.has(payload.voiceIntent)
+      ? (payload.voiceIntent as VoiceIntent)
+      : 'ask';
 
   const visionLens: VisionLens =
     typeof payload.visionLens === 'string' &&
@@ -841,9 +1016,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
     normalizedMessages.push({ role, text });
   }
 
-  // If image or audio was attached with empty messages array or trailing assistant turn, append a user turn cleanly
+  // If image, audio, or generate_reflection was requested with empty messages array or trailing assistant turn, append a user turn cleanly
   if (
-    hasMediaAttachment &&
+    (hasMediaAttachment || voiceIntent === 'generate_reflection') &&
     (normalizedMessages.length === 0 ||
       normalizedMessages[normalizedMessages.length - 1].role !== 'user')
   ) {
@@ -915,10 +1090,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
       (isLatestUserTurn && validatedAudio
         ? voiceIntent === 'interpret_jp'
           ? 'Please transcribe and translate this Japanese audio, and suggest 1–2 polite Japanese replies.'
-          : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
-        : isLatestUserTurn && validatedImage
-          ? getVisionLensFallbackPrompt(visionLens)
-          : '');
+          : voiceIntent === 'coach_presentation'
+            ? 'Please listen to my Jan 28 Japanese presentation rehearsal and grade my pronunciation, polite desu/masu phrasing, and pacing.'
+            : voiceIntent === 'journal_recap'
+              ? 'Please turn my spoken nightly recap into a concise daily trip journal summary (Day Highlight, Cultural Takeaway, Memorable Moment).'
+              : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
+        : isLatestUserTurn && voiceIntent === 'generate_reflection'
+          ? 'Please synthesize my Osaka trip context, nightly journal entries, and Setsunan Winter Program 2027 schedule into a complete CIT-U Post-Program Reflection Report and 6-Slide Presentation Outline.'
+          : isLatestUserTurn && validatedImage
+            ? getVisionLensFallbackPrompt(visionLens)
+            : '');
 
     if (effectiveText) {
       content.push({ type: 'text', text: effectiveText });

@@ -12,6 +12,7 @@ import type {
   ChecklistStateItem,
   DayNoteItem,
   ExpenseItem,
+  JournalEntry,
   PackingItem,
   PollVoteItem,
   ProfileState,
@@ -30,6 +31,7 @@ export interface TripAiContextSnapshot {
   fxRate: number;
   includeUsj: boolean;
   dayNotes: DayNoteItem[];
+  journalEntries?: JournalEntry[];
   pollVotes: PollVoteItem[];
   liveWeather: LiveWeatherData | null;
 }
@@ -63,6 +65,7 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
     fxRate,
     includeUsj,
     dayNotes,
+    journalEntries = [],
     pollVotes,
     liveWeather,
   } = snapshot;
@@ -151,6 +154,28 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
           .join('\n')
       : 'None saved yet.';
 
+  const journalLines =
+    journalEntries.length > 0
+      ? journalEntries
+          .slice(0, 13)
+          .map((j) => `- Day ${j.dayNumber} (${j.dateIso}): ${j.text.slice(0, 280)}`)
+          .join('\n')
+      : 'No nightly recaps recorded yet.';
+
+  let visitedSpotsCount = 0;
+  try {
+    const rawVisited = window.localStorage.getItem('w27_visited_spots_v1');
+    if (rawVisited) {
+      const parsed = JSON.parse(rawVisited) as unknown;
+      if (Array.isArray(parsed)) visitedSpotsCount = parsed.length;
+      else if (parsed && typeof parsed === 'object') {
+        visitedSpotsCount = Object.values(parsed as Record<string, unknown>).filter(Boolean).length;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   const weatherSummary = liveWeather
     ? `${liveWeather.tempC}°C (feels like ${liveWeather.feelsLikeC}°C), ${liveWeather.condition}, wind ${liveWeather.windKmh} km/h. 5-day: ${liveWeather.daily.map((d) => `${d.weekday} ${d.minC}-${d.maxC}°C ${d.condition}`).join(', ')}.`
     : 'Live weather unavailable; January Osaka typical range is 8-10°C daytime / 1-3°C night (windy on Awaji Island & Uji).';
@@ -199,5 +224,6 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
     ``,
     `JAN 24 GROUP POLL: ${pollSummary}`,
     `STUDENT'S CUSTOM DAY NOTES:\n${dayNoteLines}`,
+    `NIGHTLY VOICE JOURNAL RECAPS (${journalEntries.length}/13 days, ${visitedSpotsCount} afternoon spots checked off):\n${journalLines}`,
   ].join('\n');
 }

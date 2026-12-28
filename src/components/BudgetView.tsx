@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  AlertTriangle,
   Camera,
   Check,
   ChevronDown,
@@ -33,8 +34,29 @@ import {
   type BaselineOverride,
   type BudgetCategory,
 } from './budget/BudgetBreakdownSection';
+import { TaxFreeBasketCard } from './budget/TaxFreeBasketCard';
 
 const OVERRIDES_KEY = 'kansai27_budget_overrides';
+const ICOCA_BALANCE_KEY = 'w27_icoca_balance_v1';
+const CAMPUS_ROUNDTRIP_JPY = 1060;
+
+type BudgetSummaryMode = 'all' | 'pocket';
+
+function isOnGroundCategory(cat: BudgetCategory): boolean {
+  return (
+    cat === 'Transit' ||
+    cat === 'Food & Meals' ||
+    cat === 'Sightseeing & Shopping'
+  );
+}
+
+function readIcocaBalance(): string {
+  try {
+    return window.localStorage.getItem(ICOCA_BALANCE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 const PAYMENT_METHODS: ExpenseItem['paymentMethod'][] = [
   'Cash',
@@ -138,6 +160,7 @@ export function BudgetView() {
     setIncludeUsj,
     addExpense,
     deleteExpense,
+    addPackingItem,
     syncStatus,
     openAssistant,
   } = useTripStore();
@@ -145,6 +168,8 @@ export function BudgetView() {
   const prefersReduced = useReducedMotion();
 
   const [overrides, setOverrides] = useState<Record<string, BaselineOverride>>(readOverrides);
+  const [summaryMode, setSummaryMode] = useState<BudgetSummaryMode>('all');
+  const [icocaBalanceStr, setIcocaBalanceStr] = useState<string>(readIcocaBalance);
   const [strategyOpen, setStrategyOpen] = useState(false);
 
   // Expense form state
@@ -171,6 +196,14 @@ export function BudgetView() {
     }
   }, [overrides]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ICOCA_BALANCE_KEY, icocaBalanceStr);
+    } catch {
+      // ignore storage errors
+    }
+  }, [icocaBalanceStr]);
+
   const plannedTotals = useMemo(() => {
     const active = BUDGET_BASELINE_ITEMS.filter((item) => !item.isOptionalUsj || includeUsj);
     let php = 0;
@@ -178,11 +211,7 @@ export function BudgetView() {
     for (const item of active) {
       const eff = getEffectiveItemAmounts(item, fxRate, overrides);
       php += eff.php;
-      if (
-        item.category === 'Transit' ||
-        item.category === 'Food & Meals' ||
-        item.category === 'Sightseeing & Shopping'
-      ) {
+      if (isOnGroundCategory(item.category)) {
         onGroundJpy += eff.jpy;
       }
     }
@@ -190,14 +219,22 @@ export function BudgetView() {
       php,
       jpy: php / fxRate,
       onGroundJpy,
+      onGroundPhp: onGroundJpy * fxRate,
     };
   }, [fxRate, includeUsj, overrides]);
 
   const actualTotals = useMemo(() => {
     let totalJpy = 0;
     let totalPhp = 0;
+    let pocketJpy = 0;
+    let pocketPhp = 0;
+    let cashJpy = 0;
+    let icocaJpy = 0;
+    let cardGcashJpy = 0;
     const uniqueDays = new Set<string>();
+    const pocketDays = new Set<string>();
     const byCategory = new Map<BudgetCategory, number>();
+    const pocketByCategory = new Map<BudgetCategory, number>();
 
     for (const exp of expenses) {
       totalJpy += exp.amountJpy;
@@ -205,26 +242,57 @@ export function BudgetView() {
       totalPhp += expPhp;
       byCategory.set(exp.category, (byCategory.get(exp.category) ?? 0) + expPhp);
       if (exp.spentDate) uniqueDays.add(exp.spentDate);
+
+      if (isOnGroundCategory(exp.category)) {
+        pocketJpy += exp.amountJpy;
+        pocketPhp += expPhp;
+        pocketByCategory.set(
+          exp.category,
+          (pocketByCategory.get(exp.category) ?? 0) + expPhp
+        );
+        if (exp.spentDate) pocketDays.add(exp.spentDate);
+
+        if (exp.paymentMethod === 'Cash') {
+          cashJpy += exp.amountJpy;
+        } else if (exp.paymentMethod === 'ICOCA') {
+          icocaJpy += exp.amountJpy;
+        } else {
+          cardGcashJpy += exp.amountJpy;
+        }
+      }
     }
 
-    const categoryShares = Array.from(byCategory.entries())
-      .filter(([, php]) => php > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([cat, php]) => ({
-        category: cat,
-        label: BUDGET_CATEGORY_LABELS[cat],
-        php,
-        pct: totalPhp > 0 ? Math.round((php / totalPhp) * 100) : 0,
-      }));
+    const mapShares = (source: Map<BudgetCategory, number>, denomPhp: number) =>
+      Array.from(source.entries())
+        .filter(([, php]) => php > 0)
+        .sort((a, b) => b[1] - a[1])
+        .map(([cat, php]) => ({
+          category: cat,
+          label: BUDGET_CATEGORY_LABELS[cat],
+          php,
+          pct: denomPhp > 0 ? Math.round((php / denomPhp) * 100) : 0,
+        }));
 
     const activeDays = uniqueDays.size;
+    const activePocketDays = pocketDays.size;
     return {
       totalJpy,
       totalPhp,
       activeDays,
       dailyBurnJpy: activeDays > 0 ? totalJpy / activeDays : 0,
       dailyBurnPhp: activeDays > 0 ? totalPhp / activeDays : 0,
-      categoryShares,
+      categoryShares: mapShares(byCategory, totalPhp),
+      pocketJpy,
+      pocketPhp,
+      activePocketDays,
+      pocketDailyJpy: activePocketDays > 0 ? pocketJpy / activePocketDays : 0,
+      pocketDailyPhp: activePocketDays > 0 ? pocketPhp / activePocketDays : 0,
+      pocketCategoryShares: mapShares(pocketByCategory, pocketPhp),
+      walletSplit: {
+        cashJpy,
+        icocaJpy,
+        cardGcashJpy,
+      },
     };
   }, [expenses]);
 
@@ -233,11 +301,37 @@ export function BudgetView() {
     return expenses.filter((exp) => exp.category === filterCategory);
   }, [expenses, filterCategory]);
 
+  const isPocketMode = summaryMode === 'pocket';
+  const activePlannedPhp = isPocketMode ? plannedTotals.onGroundPhp : plannedTotals.php;
+  const activePlannedJpy = isPocketMode ? plannedTotals.onGroundJpy : plannedTotals.jpy;
+  const activeSpentPhp = isPocketMode ? actualTotals.pocketPhp : actualTotals.totalPhp;
+  const activeSpentJpy = isPocketMode ? actualTotals.pocketJpy : actualTotals.totalJpy;
+  const activeDaysCount = isPocketMode
+    ? actualTotals.activePocketDays
+    : actualTotals.activeDays;
+  const activeDailyJpy = isPocketMode
+    ? actualTotals.pocketDailyJpy
+    : actualTotals.dailyBurnJpy;
+  const activeDailyPhp = isPocketMode
+    ? actualTotals.pocketDailyPhp
+    : actualTotals.dailyBurnPhp;
+  const activeCategoryShares = isPocketMode
+    ? actualTotals.pocketCategoryShares
+    : actualTotals.categoryShares;
+
   const spentPct =
-    plannedTotals.php > 0
-      ? Math.min(100, (actualTotals.totalPhp / plannedTotals.php) * 100)
+    activePlannedJpy > 0
+      ? Math.min(100, (activeSpentJpy / activePlannedJpy) * 100)
       : 0;
-  const remainingPhp = plannedTotals.php - actualTotals.totalPhp;
+  const remainingPhp = activePlannedPhp - activeSpentPhp;
+  const remainingJpy = activePlannedJpy - activeSpentJpy;
+
+  const trimmedIcoca = icocaBalanceStr.trim();
+  const parsedIcocaBalance =
+    trimmedIcoca !== '' ? Number(trimmedIcoca.replace(/,/g, '')) : null;
+  const hasIcocaBalance =
+    parsedIcocaBalance !== null && Number.isFinite(parsedIcocaBalance) && parsedIcocaBalance >= 0;
+  const isIcocaLow = hasIcocaBalance && parsedIcocaBalance < CAMPUS_ROUNDTRIP_JPY;
 
   const parsedInputAmount = Number(amountStr);
   const previewJpy =
@@ -346,40 +440,91 @@ export function BudgetView() {
           className="lg:col-span-5 surface-card p-6 sm:p-7 flex flex-col justify-between gap-6 min-w-0"
         >
           <div className="space-y-5">
-            <div>
-              <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-                Budget Summary
-              </h2>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                {includeUsj
-                  ? 'Includes optional USJ Sunday'
-                  : 'Program fees and 13-day trip estimate'}
-              </p>
+            <div className="space-y-3">
+              <div>
+                <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                  Budget Summary
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  {isPocketMode
+                    ? includeUsj
+                      ? 'On-the-ground Japan costs + optional USJ'
+                      : 'On-the-ground Japan costs only (excludes PH fees & flights)'
+                    : includeUsj
+                      ? 'Includes optional USJ Sunday'
+                      : 'Program fees and 13-day trip estimate'}
+                </p>
+              </div>
+
+              {/* Clean Monochrome Mode Switcher: All Trip Costs | Japan Pocket Money */}
+              <div
+                className="grid grid-cols-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
+                role="group"
+                aria-label="Budget summary view"
+              >
+                {(
+                  [
+                    { key: 'all', label: 'All Trip Costs' },
+                    { key: 'pocket', label: 'Japan Pocket Money' },
+                  ] as const
+                ).map((opt) => {
+                  const active = summaryMode === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setSummaryMode(opt.key)}
+                      aria-pressed={active}
+                      className="min-h-[44px] px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer text-center"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--bg-surface)',
+                              color: 'var(--text-primary)',
+                            }
+                          : { color: 'var(--text-muted)' }
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="space-y-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
-                  Estimated Total
+                  {isPocketMode ? 'Japan Pocket Money' : 'Estimated Total'}
                 </span>
                 <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
-                  {formatJpy(plannedTotals.jpy)}
+                  {isPocketMode
+                    ? `≈ ${formatPhp(plannedTotals.onGroundPhp)}`
+                    : formatJpy(plannedTotals.jpy)}
                 </span>
               </div>
 
               <div className="text-3xl font-semibold font-mono-data tabular-nums text-[var(--text-primary)]">
-                {formatPhp(plannedTotals.php)}
+                {isPocketMode
+                  ? formatJpy(plannedTotals.onGroundJpy)
+                  : formatPhp(plannedTotals.php)}
               </div>
 
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between text-xs tabular-nums">
                   <span className="text-[var(--text-secondary)]">
-                    Spent so far{' '}
+                    {isPocketMode ? 'Spent in Japan ' : 'Spent so far '}
                     <strong className="font-mono-data text-[var(--text-primary)]">
-                      {formatPhp(actualTotals.totalPhp)}
+                      {isPocketMode
+                        ? formatJpy(activeSpentJpy)
+                        : formatPhp(activeSpentPhp)}
                     </strong>{' '}
                     <span className="font-mono-data text-[var(--text-muted)]">
-                      ({formatJpy(actualTotals.totalJpy)})
+                      (
+                      {isPocketMode
+                        ? formatPhp(activeSpentPhp)
+                        : formatJpy(activeSpentJpy)}
+                      )
                     </span>
                   </span>
                   <span className="font-mono-data font-medium text-[var(--text-secondary)]">
@@ -392,7 +537,7 @@ export function BudgetView() {
                     style={{
                       width: `${spentPct}%`,
                       backgroundColor:
-                        remainingPhp < 0
+                        remainingJpy < 0
                           ? 'var(--accent-urgent)'
                           : 'var(--ink-solid-bg)',
                     }}
@@ -407,47 +552,147 @@ export function BudgetView() {
                   Daily average
                 </span>
                 <p className="text-lg font-semibold font-mono-data tabular-nums text-[var(--text-primary)] mt-0.5">
-                  {actualTotals.activeDays > 0
-                    ? formatJpy(actualTotals.dailyBurnJpy)
-                    : '¥0'}
+                  {activeDaysCount > 0 ? formatJpy(activeDailyJpy) : '¥0'}
                 </p>
                 <p className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
-                  {actualTotals.activeDays > 0
-                    ? `${formatPhp(actualTotals.dailyBurnPhp)}/day (${actualTotals.activeDays}d)`
+                  {activeDaysCount > 0
+                    ? `${formatPhp(activeDailyPhp)}/day (${activeDaysCount}d)`
                     : `Target ~${formatJpy(plannedTotals.onGroundJpy / 13)}/day`}
                 </p>
               </div>
 
               <div className="min-w-0">
                 <span className="text-xs text-[var(--text-muted)] block">
-                  {remainingPhp >= 0 ? 'Left in budget' : 'Over estimate'}
+                  {remainingJpy >= 0 ? 'Left in budget' : 'Over estimate'}
                 </span>
                 <p
                   className="text-lg font-semibold font-mono-data tabular-nums mt-0.5"
                   style={{
                     color:
-                      remainingPhp < 0
+                      remainingJpy < 0
                         ? 'var(--accent-urgent)'
                         : 'var(--text-primary)',
                   }}
                 >
-                  {formatPhp(Math.abs(remainingPhp))}
+                  {isPocketMode
+                    ? formatJpy(Math.abs(remainingJpy))
+                    : formatPhp(Math.abs(remainingPhp))}
                 </p>
                 <p className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mt-0.5">
-                  Pocket money est. {formatJpy(plannedTotals.onGroundJpy)}
+                  {isPocketMode
+                    ? `≈ ${formatPhp(Math.abs(remainingPhp))}`
+                    : `Pocket money est. ${formatJpy(plannedTotals.onGroundJpy)}`}
                 </p>
               </div>
             </div>
 
+            {/* Wallet & ICOCA Strip (Japan Pocket Money Mode) */}
+            {isPocketMode && (
+              <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Japan spend by wallet
+                  </span>
+                  <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
+                    {formatJpy(actualTotals.pocketJpy)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { label: 'Cash', amountJpy: actualTotals.walletSplit.cashJpy },
+                    { label: 'ICOCA', amountJpy: actualTotals.walletSplit.icocaJpy },
+                    {
+                      label: 'Card / GCash',
+                      amountJpy: actualTotals.walletSplit.cardGcashJpy,
+                    },
+                  ].map((wallet) => (
+                    <div
+                      key={wallet.label}
+                      className="rounded-[10px] bg-[var(--bg-subtle)] px-2.5 py-2 min-w-0"
+                    >
+                      <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                        {wallet.label}
+                      </span>
+                      <span className="block text-xs font-mono-data font-semibold tabular-nums text-[var(--text-primary)] mt-0.5 truncate">
+                        {formatJpy(wallet.amountJpy)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="icoca-balance-input"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Current ICOCA Balance (¥)
+                    </label>
+                    <span className="text-[11px] font-mono-data tabular-nums text-[var(--text-muted)]">
+                      Campus RT: ¥1,060
+                    </span>
+                  </div>
+
+                  <div className="relative">
+                    <span
+                      aria-hidden="true"
+                      className="font-mono-data text-sm text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 select-none"
+                    >
+                      ¥
+                    </span>
+                    <input
+                      id="icoca-balance-input"
+                      type="text"
+                      inputMode="numeric"
+                      value={icocaBalanceStr}
+                      onChange={(e) =>
+                        setIcocaBalanceStr(e.target.value.replace(/[^0-9]/g, ''))
+                      }
+                      placeholder="e.g., 3000"
+                      className="input-field !pl-7 font-mono-data tabular-nums"
+                    />
+                  </div>
+
+                  {isIcocaLow && (
+                    <p
+                      role="status"
+                      className="text-xs font-medium flex items-center gap-1.5 pt-0.5"
+                      style={{ color: 'var(--accent-urgent)' }}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                      <span>Low for campus roundtrip (¥1,060)</span>
+                    </p>
+                  )}
+
+                  {hasIcocaBalance && !isIcocaLow && (
+                    <p className="text-xs text-[var(--text-muted)] tabular-nums">
+                      Covers{' '}
+                      <span className="font-mono-data text-[var(--text-secondary)]">
+                        {Math.floor(parsedIcocaBalance / CAMPUS_ROUNDTRIP_JPY)}
+                      </span>{' '}
+                      campus{' '}
+                      {Math.floor(parsedIcocaBalance / CAMPUS_ROUNDTRIP_JPY) === 1
+                        ? 'roundtrip'
+                        : 'roundtrips'}{' '}
+                      (¥1,060 each)
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Monochrome Category Spend Breakdown Bar (shown when expenses > 0) */}
-            {actualTotals.categoryShares.length > 0 && (
+            {activeCategoryShares.length > 0 && (
               <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[var(--text-secondary)]">
                     Spending by category
                   </span>
                   <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
-                    {formatPhp(actualTotals.totalPhp)}
+                    {isPocketMode
+                      ? formatJpy(activeSpentJpy)
+                      : formatPhp(activeSpentPhp)}
                   </span>
                 </div>
 
@@ -456,7 +701,7 @@ export function BudgetView() {
                   role="img"
                   aria-label="Category spending breakdown"
                 >
-                  {actualTotals.categoryShares.map((seg, idx) => {
+                  {activeCategoryShares.map((seg, idx) => {
                     const shadeOpacity = Math.max(0.24, 1 - idx * 0.18);
                     return (
                       <div
@@ -474,7 +719,7 @@ export function BudgetView() {
                 </div>
 
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
-                  {actualTotals.categoryShares.map((seg, idx) => {
+                  {activeCategoryShares.map((seg, idx) => {
                     const shadeOpacity = Math.max(0.24, 1 - idx * 0.18);
                     return (
                       <span
@@ -522,6 +767,13 @@ export function BudgetView() {
           </div>
         </section>
       </div>
+
+      {/* In-Store Tax-Free ¥5,500 Basket + Return Suitcase Weight Link */}
+      <TaxFreeBasketCard
+        fxRate={fxRate}
+        onLogExpense={addExpense}
+        onAddPackingItem={addPackingItem}
+      />
 
       {/* Group Bill Splitter */}
       <BillSplitterCard fxRate={fxRate} onAddShareExpense={addExpense} />

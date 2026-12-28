@@ -21,7 +21,12 @@ export interface AssistantAudioInput {
   durationSec?: number;
 }
 
-export type AssistantVoiceIntent = 'ask' | 'interpret_jp';
+export type AssistantVoiceIntent =
+  | 'ask'
+  | 'interpret_jp'
+  | 'coach_presentation'
+  | 'journal_recap'
+  | 'generate_reflection';
 export type AssistantVisionLens =
   | 'default'
   | 'appliance'
@@ -72,6 +77,27 @@ export type AssistantAction =
       japanese: string;
       romaji?: string;
       english?: string;
+    }
+  | {
+      type: 'toggle_checklist_item';
+      label: string;
+      itemKey: string;
+      isDone: boolean;
+    }
+  | {
+      type: 'update_flights';
+      label: string;
+      arrivalFlight?: string;
+      arrivalTime?: string;
+      departureFlight?: string;
+      departureTime?: string;
+    }
+  | {
+      type: 'post_group_message';
+      label: string;
+      tag: 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
+      body: string;
+      flightInfo?: string;
     };
 
 export interface AssistantMessage {

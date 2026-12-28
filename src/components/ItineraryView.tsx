@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   List,
   MessageSquare,
+  Mic,
   ThermometerSnowflake,
 } from 'lucide-react';
 import {
@@ -129,8 +130,15 @@ function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
 
 export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { dayNotes, pollVotes, fxRate, activeDayId, setActiveDayId, openAssistant } =
-    useTripStore();
+  const {
+    dayNotes,
+    pollVotes,
+    fxRate,
+    activeDayId,
+    setActiveDayId,
+    openAssistant,
+    openPresentationCoach,
+  } = useTripStore();
 
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('day');
   const [dayFilter, setDayFilter] = useState<DayFilterId>('all');
@@ -323,6 +331,15 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={openPresentationCoach}
+            className="btn-secondary"
+          >
+            <Mic className="w-4 h-4" strokeWidth={1.9} />
+            <span>Jan 28 Speech Coach</span>
+          </button>
 
           <button
             type="button"
@@ -729,6 +746,26 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                       )}
                       {selectedDay.weatherTip.replace(/^CRITICAL COLD ALERT:\s*/i, '')}
                     </p>
+                  </div>
+                )}
+
+                {/* Inline Jan 27 & Jan 28 Presentation Coach Launch Row */}
+                {(selectedDay.dateIso === '2027-01-27' ||
+                  selectedDay.dateIso === '2027-01-28') && (
+                  <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      {selectedDay.dateIso === '2027-01-27'
+                        ? 'Presentation prep day — build your script and check your timing.'
+                        : 'Final Presentation today (9:20–10:50) — run a quick warm-up before class.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={openPresentationCoach}
+                      className="btn-ghost shrink-0 -mr-2"
+                    >
+                      <span>Prepare & rehearse your Japanese speech</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.9} />
+                    </button>
                   </div>
                 )}
               </section>

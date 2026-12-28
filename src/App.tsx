@@ -10,6 +10,8 @@ import { PrintCheatSheet } from './components/PrintCheatSheet';
 import { TripAssistantDrawer } from './components/TripAssistantDrawer';
 import { GetMeHomeModal } from './components/transit/GetMeHomeModal';
 import { SignageCheckpointDeck } from './components/transit/SignageCheckpointDeck';
+import { ReflectionReportModal } from './components/ReflectionReportModal';
+import { PresentationCoachModal } from './components/itinerary/PresentationCoachModal';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { ItineraryView } from './components/ItineraryView';
 import { TransitView } from './components/TransitView';
@@ -43,6 +45,8 @@ export default function App() {
     assistantOpen,
     getMeHomeOpen,
     checkpointDeckOpen,
+    reportModalOpen,
+    presentationCoachOpen,
   } = useTripStore();
 
   const handleNavigateTab = useCallback((tab: AppTab, subTab?: ToolkitSubTab) => {
@@ -65,7 +69,9 @@ export default function App() {
         flywireDrawerOpen ||
         assistantOpen ||
         getMeHomeOpen ||
-        checkpointDeckOpen
+        checkpointDeckOpen ||
+        reportModalOpen ||
+        presentationCoachOpen
       ) {
         return;
       }
@@ -95,7 +101,9 @@ export default function App() {
     flywireDrawerOpen,
     getMeHomeOpen,
     handleNavigateTab,
+    presentationCoachOpen,
     printSheetOpen,
+    reportModalOpen,
     user,
   ]);
 
@@ -184,6 +192,8 @@ export default function App() {
       <TripAssistantDrawer activeTab={activeTab} onNavigateTab={handleNavigateTab} />
       <GetMeHomeModal />
       <SignageCheckpointDeck />
+      <ReflectionReportModal />
+      <PresentationCoachModal />
       <PrintCheatSheet />
       <AuthModal />
     </>

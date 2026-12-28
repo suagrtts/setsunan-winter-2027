@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CalendarDays,
   Camera,
   Coins,
@@ -8,10 +9,12 @@ import {
   LogOut,
   MapPin,
   MessageSquare,
+  Mic,
   Moon,
   Navigation,
   Printer,
   Search,
+  ShoppingBag,
   Signpost,
   Sun,
   TrainFront,
@@ -41,7 +44,7 @@ interface PaletteItem {
   meta?: string;
   searchText: string;
   speakJp?: string;
-  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant' | 'home_gps' | 'signage' | 'coins' | 'camera';
+  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant' | 'home_gps' | 'signage' | 'coins' | 'camera' | 'journal' | 'speech' | 'basket';
   onSelect: () => void;
 }
 
@@ -73,6 +76,8 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     openAssistant,
     openGetMeHome,
     openCheckpointDeck,
+    openReportModal,
+    openPresentationCoach,
     theme,
     toggleTheme,
     signOut,
@@ -170,6 +175,51 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
             'Decode the Japanese buttons on this dorm washing machine, dryer, or AC/heater remote. Tell me which buttons to press and which to avoid.',
             'appliance'
           );
+        },
+      },
+      {
+        id: 'act-journal-report',
+        group: 'Quick Actions',
+        title: '30s Nightly Voice Journal & CIT-U Report',
+        subtitle: 'Record daily recaps and generate your CIT-U reflection report & slide outline',
+        meta: 'Journal',
+        searchText: 'nightly voice journal recap report cit-u reflection slides summary diary',
+        icon: 'journal',
+        onSelect: () => {
+          closeCommandPalette();
+          openReportModal();
+        },
+      },
+      {
+        id: 'act-speech-coach',
+        group: 'Quick Actions',
+        title: 'Jan 28 Japanese Presentation Coach (AI)',
+        subtitle: 'Draft your Setsunan final speech, rehearse with cue cards, and grade pronunciation',
+        meta: 'Speech',
+        searchText: 'jan 28 japanese presentation speech coach kamada fujimoto rehearse pronunciation teleprompter',
+        icon: 'speech',
+        onSelect: () => {
+          closeCommandPalette();
+          openPresentationCoach();
+        },
+      },
+      {
+        id: 'act-tax-free-basket',
+        group: 'Quick Actions',
+        title: 'Tax-Free ¥5,500 Shopping Basket',
+        subtitle: 'Track in-store haul toward ¥5,500 10% Tax-Free and return suitcase weight',
+        meta: 'Tax-Free',
+        searchText: 'tax free 5500 basket don quijote shopping haul souvenir return weight',
+        icon: 'basket',
+        onSelect: () => {
+          closeCommandPalette();
+          onNavigateTab('budget');
+          window.setTimeout(() => {
+            document.getElementById('tax-free-basket')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'start',
+            });
+          }, 120);
         },
       },
       {
@@ -319,7 +369,9 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     openCheckpointDeck,
     openFlywireDrawer,
     openGetMeHome,
+    openPresentationCoach,
     openPrintSheet,
+    openReportModal,
     setActiveDayId,
     signOut,
     theme,
@@ -454,6 +506,12 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         return <Coins className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       case 'camera':
         return <Camera className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'journal':
+        return <BookOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'speech':
+        return <Mic className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'basket':
+        return <ShoppingBag className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       default:
         return <CreditCard className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
     }

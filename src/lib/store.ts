@@ -88,6 +88,14 @@ export interface DayNoteItem {
   createdAt: string;
 }
 
+export interface JournalEntry {
+  dateIso: string;
+  dayNumber: number;
+  text: string;
+  updatedAt: string;
+  viaVoice?: boolean;
+}
+
 export interface PollVoteItem {
   id: string;
   pollKey: string;
@@ -332,13 +340,14 @@ interface TripStoreValue {
   // Checklist
   checklist: ChecklistStateItem[];
   toggleChecklistItem: (itemKey: string) => void;
+  setChecklistItemDone: (itemKey: string, isDone: boolean) => void;
   updateChecklistNote: (itemKey: string, note: string) => void;
 
   // Packing
   packingItems: PackingItem[];
   togglePackingItem: (id: string) => void;
   togglePackingEssential: (id: string) => void;
-  addPackingItem: (input: NewPackingInput) => void;
+  addPackingItem: (input: NewPackingInput) => string;
   deletePackingItem: (id: string) => void;
   resetPackingItems: () => void;
 
@@ -352,7 +361,7 @@ interface TripStoreValue {
   refreshLiveFx: (applyImmediately?: boolean) => Promise<void>;
   includeUsj: boolean;
   setIncludeUsj: (include: boolean) => void;
-  addExpense: (input: NewExpenseInput) => void;
+  addExpense: (input: NewExpenseInput) => string;
   deleteExpense: (id: string) => void;
 
   // Live Weather, Offline & App Utilities
@@ -385,10 +394,21 @@ interface TripStoreValue {
   checkpointDeckOpen: boolean;
   openCheckpointDeck: () => void;
   closeCheckpointDeck: () => void;
+  reportModalOpen: boolean;
+  openReportModal: () => void;
+  closeReportModal: () => void;
+  presentationCoachOpen: boolean;
+  openPresentationCoach: () => void;
+  closePresentationCoach: () => void;
+
+  // Nightly Voice Journal
+  journalEntries: JournalEntry[];
+  saveJournalEntry: (entry: Omit<JournalEntry, 'updatedAt'>) => void;
+  deleteJournalEntry: (dateIso: string) => void;
 
   // Day Notes
   dayNotes: DayNoteItem[];
-  addDayNote: (input: NewDayNoteInput) => void;
+  addDayNote: (input: NewDayNoteInput) => string;
   deleteDayNote: (id: string) => void;
 
   // Sunday Jan 24 Cohort Poll
@@ -403,7 +423,7 @@ interface TripStoreValue {
   cohortLoading: boolean;
   postCohortMessage: (
     input: NewCohortMessageInput
-  ) => Promise<{ mode: 'cloud' | 'local'; error?: string }>;
+  ) => Promise<{ mode: 'cloud' | 'local'; id?: string; error?: string }>;
   deleteCohortMessage: (id: string) => Promise<void>;
 }
 
@@ -478,6 +498,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [simulatedOsakaDay, setSimulatedOsakaDay] = useState<string | null>(null);
   const [getMeHomeOpen, setGetMeHomeOpen] = useState(false);
   const [checkpointDeckOpen, setCheckpointDeckOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [presentationCoachOpen, setPresentationCoachOpen] = useState(false);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
 
   const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
     readJson<boolean>(STORAGE_KEYS.includeUsj, false)
@@ -519,6 +542,53 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
+
+  // Load per-user journal entries when user changes
+  useEffect(() => {
+    if (!user) {
+      setJournalEntries([]);
+      return;
+    }
+    const key = `w27_journal_entries_${user.id}`;
+    const saved = readJson<JournalEntry[]>(key, []);
+    setJournalEntries(Array.isArray(saved) ? saved : []);
+  }, [user]);
+
+  const saveJournalEntry = useCallback(
+    (entry: Omit<JournalEntry, 'updatedAt'>) => {
+      const cleanText = entry.text.trim();
+      if (!cleanText) return;
+      const updated: JournalEntry = {
+        ...entry,
+        text: cleanText,
+        updatedAt: new Date().toISOString(),
+      };
+      setJournalEntries((prev) => {
+        const next = [
+          ...prev.filter((e) => e.dateIso !== entry.dateIso),
+          updated,
+        ].sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+        if (user) {
+          writeJson(`w27_journal_entries_${user.id}`, next);
+        }
+        return next;
+      });
+    },
+    [user]
+  );
+
+  const deleteJournalEntry = useCallback(
+    (dateIso: string) => {
+      setJournalEntries((prev) => {
+        const next = prev.filter((e) => e.dateIso !== dateIso);
+        if (user) {
+          writeJson(`w27_journal_entries_${user.id}`, next);
+        }
+        return next;
+      });
+    },
+    [user]
+  );
 
   // Persist local states cleanly
   useEffect(() => {
@@ -946,6 +1016,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setSimulatedOsakaDay(null);
     setGetMeHomeOpen(false);
     setCheckpointDeckOpen(false);
+    setReportModalOpen(false);
+    setPresentationCoachOpen(false);
+    setJournalEntries([]);
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
@@ -985,6 +1058,40 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         prev.map((item) => {
           if (item.itemKey !== itemKey) return item;
           targetItem = { ...item, isDone: !item.isDone };
+          return targetItem;
+        })
+      );
+      if (user && supabase && targetItem) {
+        const snapshot = targetItem;
+        setSyncStatus('syncing');
+        void supabase
+          .from('w27_checklist_items')
+          .upsert(
+            {
+              user_id: user.id,
+              item_key: snapshot.itemKey,
+              title: snapshot.title,
+              category: snapshot.category,
+              due_date: snapshot.dueDateIso,
+              is_done: snapshot.isDone,
+              notes: snapshot.notes || null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id,item_key' }
+          )
+          .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
+      }
+    },
+    [user]
+  );
+
+  const setChecklistItemDone = useCallback(
+    (itemKey: string, isDone: boolean) => {
+      let targetItem: ChecklistStateItem | undefined;
+      setChecklist((prev) =>
+        prev.map((item) => {
+          if (item.itemKey !== itemKey) return item;
+          targetItem = { ...item, isDone };
           return targetItem;
         })
       );
@@ -1106,7 +1213,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addPackingItem = useCallback(
-    (input: NewPackingInput) => {
+    (input: NewPackingInput): string => {
       const id = makeUuid();
       const newItem: PackingItem = {
         id,
@@ -1118,7 +1225,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         isEssential: Boolean(input.isEssential),
         note: input.note?.trim() || undefined,
       };
-      if (!newItem.title) return;
+      if (!newItem.title) return '';
       setPackingItems((prev) => [newItem, ...prev]);
 
       if (user && supabase) {
@@ -1136,6 +1243,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           })
           .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
       }
+      return id;
     },
     [user]
   );
@@ -1235,7 +1343,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addExpense = useCallback(
-    (input: NewExpenseInput) => {
+    (input: NewExpenseInput): string => {
       const id = makeUuid();
       const createdAt = new Date().toISOString();
       const newExpense: ExpenseItem = {
@@ -1249,7 +1357,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         notes: input.notes?.trim() ?? '',
         createdAt,
       };
-      if (!newExpense.title || newExpense.amountJpy <= 0) return;
+      if (!newExpense.title || newExpense.amountJpy <= 0) return '';
 
       setExpenses((prev) => [newExpense, ...prev]);
 
@@ -1270,6 +1378,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           })
           .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
       }
+      return id;
     },
     [fxRate, user]
   );
@@ -1292,7 +1401,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
   // Day Notes actions
   const addDayNote = useCallback(
-    (input: NewDayNoteInput) => {
+    (input: NewDayNoteInput): string => {
       const id = makeUuid();
       const createdAt = new Date().toISOString();
       const newNote: DayNoteItem = {
@@ -1304,7 +1413,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         notes: input.notes?.trim() ?? '',
         createdAt,
       };
-      if (!newNote.title) return;
+      if (!newNote.title) return '';
 
       setDayNotes((prev) => [newNote, ...prev]);
 
@@ -1323,6 +1432,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           })
           .then(({ error }) => setSyncStatus(error ? 'error' : 'synced'));
       }
+      return id;
     },
     [user]
   );
@@ -1416,7 +1526,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const postCohortMessage = useCallback(
     async (
       input: NewCohortMessageInput
-    ): Promise<{ mode: 'cloud' | 'local'; error?: string }> => {
+    ): Promise<{ mode: 'cloud' | 'local'; id?: string; error?: string }> => {
       const body = input.body.trim();
       const authorName = (input.authorName.trim() || profile.displayName || 'CIT-U Student').slice(
         0,
@@ -1454,9 +1564,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           // Keep as local fallback instead of losing the user's message
           setCloudCohortMessages((prev) => prev.filter((m) => m.id !== id));
           setLocalCohortMessages((prev) => [{ ...optimistic, isLocalOnly: true }, ...prev]);
-          return { mode: 'local', error: error.message };
+          return { mode: 'local', id, error: error.message };
         }
-        return { mode: 'cloud' };
+        return { mode: 'cloud', id };
       }
 
       // Guest mode: save locally without firing an unauthenticated 403 insert
@@ -1471,7 +1581,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         isLocalOnly: true,
       };
       setLocalCohortMessages((prev) => [localMsg, ...prev]);
-      return { mode: 'local' };
+      return { mode: 'local', id };
     },
     [activeVoterId, profile.displayName, user]
   );
@@ -1542,6 +1652,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       checklist,
       toggleChecklistItem,
+      setChecklistItemDone,
       updateChecklistNote,
       packingItems,
       togglePackingItem,
@@ -1589,6 +1700,15 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       checkpointDeckOpen,
       openCheckpointDeck: () => setCheckpointDeckOpen(true),
       closeCheckpointDeck: () => setCheckpointDeckOpen(false),
+      reportModalOpen,
+      openReportModal: () => setReportModalOpen(true),
+      closeReportModal: () => setReportModalOpen(false),
+      presentationCoachOpen,
+      openPresentationCoach: () => setPresentationCoachOpen(true),
+      closePresentationCoach: () => setPresentationCoachOpen(false),
+      journalEntries,
+      saveJournalEntry,
+      deleteJournalEntry,
       dayNotes,
       addDayNote,
       deleteDayNote,
@@ -1627,6 +1747,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       deleteCohortMessage,
       deleteDayNote,
       deleteExpense,
+      deleteJournalEntry,
       deletePackingItem,
       expenses,
       flywireDrawerOpen,
@@ -1634,6 +1755,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       getMeHomeOpen,
       includeUsj,
       isOffline,
+      journalEntries,
       liveFxLoading,
       liveFxRate,
       liveFxUpdatedAt,
@@ -1644,11 +1766,15 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       pollLoading,
       pollVotes,
       postCohortMessage,
+      presentationCoachOpen,
       printSheetOpen,
       profile,
       refreshLiveFx,
       refreshLiveWeather,
+      reportModalOpen,
       resetPackingItems,
+      saveJournalEntry,
+      setChecklistItemDone,
       simulatedOsakaDay,
       setFxRate,
       setIncludeUsj,

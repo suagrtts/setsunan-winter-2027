@@ -1,9 +1,26 @@
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlertTriangle, Backpack, Check, Luggage, Shirt } from 'lucide-react';
+import {
+  AlertTriangle,
+  Backpack,
+  Check,
+  Luggage,
+  Minus,
+  Plus,
+  Shirt,
+} from 'lucide-react';
 import type { PackingItem } from '../../lib/store';
 
 const CHECK_IN_LIMIT_G = 20000;
 const CARRY_ON_LIMIT_G = 7000;
+
+export type FlightDirectionMode = 'going' | 'returning';
+
+export function isReturnHaulItem(item: PackingItem): boolean {
+  return (
+    /return haul/i.test(item.note ?? '') ||
+    /souvenir haul|don quijote \/ souvenir|tax-free haul/i.test(item.title)
+  );
+}
 
 function formatKg(grams: number): string {
   return `${(grams / 1000).toFixed(2)} kg`;
@@ -40,14 +57,26 @@ interface LuggageWeightCardProps {
   items: PackingItem[];
   weightMode: 'packed' | 'all';
   onChangeWeightMode: (mode: 'packed' | 'all') => void;
+  flightDirection: FlightDirectionMode;
+  onChangeFlightDirection: (dir: FlightDirectionMode) => void;
+  extraSouvenirsKg: number;
+  onChangeExtraSouvenirsKg: (kg: number) => void;
 }
 
 export function LuggageWeightCard({
   items,
   weightMode,
   onChangeWeightMode,
+  flightDirection,
+  onChangeFlightDirection,
+  extraSouvenirsKg,
+  onChangeExtraSouvenirsKg,
 }: LuggageWeightCardProps) {
   const prefersReduced = useReducedMotion();
+
+  const isReturning = flightDirection === 'returning';
+  const returnHaulItems = items.filter(isReturnHaulItem);
+  const outgoingItems = items.filter((i) => !isReturnHaulItem(i));
 
   const totalCount = items.length;
   const packedCount = items.filter((i) => i.isPacked).length;
@@ -55,24 +84,45 @@ export function LuggageWeightCard({
   const essentialPacked = essentialItems.filter((i) => i.isPacked).length;
   const packedPct = totalCount > 0 ? Math.round((packedCount / totalCount) * 100) : 0;
 
-  const activeItems = weightMode === 'packed' ? items.filter((i) => i.isPacked) : items;
+  const baseActiveItems =
+    weightMode === 'packed'
+      ? outgoingItems.filter((i) => i.isPacked)
+      : outgoingItems;
 
-  const checkInG = activeItems
+  const loggedHaulCheckInG = returnHaulItems
     .filter((i) => i.bag === 'check-in')
     .reduce((sum, i) => sum + i.weightG, 0);
-  const carryOnG = activeItems
+  const loggedHaulCarryOnG = returnHaulItems
     .filter((i) => i.bag === 'carry-on')
     .reduce((sum, i) => sum + i.weightG, 0);
-  const wornG = activeItems
+  const extraSouvenirsG = isReturning ? Math.round(extraSouvenirsKg * 1000) : 0;
+
+  const checkInG =
+    baseActiveItems
+      .filter((i) => i.bag === 'check-in')
+      .reduce((sum, i) => sum + i.weightG, 0) +
+    (isReturning ? loggedHaulCheckInG + extraSouvenirsG : 0);
+
+  const carryOnG =
+    baseActiveItems
+      .filter((i) => i.bag === 'carry-on')
+      .reduce((sum, i) => sum + i.weightG, 0) +
+    (isReturning ? loggedHaulCarryOnG : 0);
+
+  const wornG = baseActiveItems
     .filter((i) => i.bag === 'worn')
     .reduce((sum, i) => sum + i.weightG, 0);
 
-  const plannedCheckInG = items
-    .filter((i) => i.bag === 'check-in')
-    .reduce((sum, i) => sum + i.weightG, 0);
-  const plannedCarryOnG = items
-    .filter((i) => i.bag === 'carry-on')
-    .reduce((sum, i) => sum + i.weightG, 0);
+  const plannedCheckInG =
+    outgoingItems
+      .filter((i) => i.bag === 'check-in')
+      .reduce((sum, i) => sum + i.weightG, 0) +
+    (isReturning ? loggedHaulCheckInG + extraSouvenirsG : 0);
+  const plannedCarryOnG =
+    outgoingItems
+      .filter((i) => i.bag === 'carry-on')
+      .reduce((sum, i) => sum + i.weightG, 0) +
+    (isReturning ? loggedHaulCarryOnG : 0);
 
   const checkInStatus = getLimitStatus(checkInG, CHECK_IN_LIMIT_G);
   const carryOnStatus = getLimitStatus(carryOnG, CARRY_ON_LIMIT_G);
@@ -186,35 +236,74 @@ export function LuggageWeightCard({
         aria-live="polite"
         className="lg:col-span-7 surface-card p-6 sm:p-7 flex flex-col justify-between gap-5 min-w-0"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-              Bag Weight Check
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              20.0 kg Check-In · 7.0 kg Carry-On limits
-            </p>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                Bag Weight Check
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {isReturning
+                  ? 'Return flight KIX → CEB · Includes souvenir hauls & extra shopping'
+                  : 'Outbound flight CEB → KIX · 20.0 kg Check-In · 7.0 kg Carry-On'}
+              </p>
+            </div>
+
+            <div
+              className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 shrink-0"
+              role="group"
+              aria-label="Weight calculation basis"
+            >
+              {(
+                [
+                  { key: 'packed', label: 'Packed' },
+                  { key: 'all', label: 'Full List' },
+                ] as const
+              ).map((opt) => {
+                const active = weightMode === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChangeWeightMode(opt.key)}
+                    aria-pressed={active}
+                    className="min-h-[44px] px-3 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                          }
+                        : { color: 'var(--text-muted)' }
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
+          {/* Going (CEB → KIX) | Returning (KIX → CEB) Flight Mode Toggle */}
           <div
-            className="flex rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1 shrink-0"
+            className="grid grid-cols-2 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1"
             role="group"
-            aria-label="Weight calculation basis"
+            aria-label="Flight direction for weight check"
           >
             {(
               [
-                { key: 'packed', label: 'Packed' },
-                { key: 'all', label: 'Full List' },
+                { key: 'going', label: 'Going (CEB → KIX)' },
+                { key: 'returning', label: 'Returning (KIX → CEB)' },
               ] as const
             ).map((opt) => {
-              const active = weightMode === opt.key;
+              const active = flightDirection === opt.key;
               return (
                 <button
                   key={opt.key}
                   type="button"
-                  onClick={() => onChangeWeightMode(opt.key)}
+                  onClick={() => onChangeFlightDirection(opt.key)}
                   aria-pressed={active}
-                  className="min-h-[44px] px-3.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer"
+                  className="min-h-[44px] px-2.5 rounded-[8px] text-xs font-medium transition-colors cursor-pointer text-center"
                   style={
                     active
                       ? {
@@ -230,6 +319,75 @@ export function LuggageWeightCard({
             })}
           </div>
         </div>
+
+        {/* Return Flight Souvenir Preview Stepper */}
+        {isReturning && (
+          <div className="surface-subtle p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <span className="font-medium text-[var(--text-primary)] block">
+                  Extra Souvenirs (+{extraSouvenirsKg.toFixed(1)} kg)
+                </span>
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  {returnHaulItems.length > 0
+                    ? `Logged Tax-Free hauls: +${formatKg(loggedHaulCheckInG + loggedHaulCarryOnG)} (${returnHaulItems.length} ${returnHaulItems.length === 1 ? 'haul' : 'hauls'})`
+                    : 'Preview extra pasalubong & Don Quijote weight before KIX check-in'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeExtraSouvenirsKg(
+                      Math.max(0, Number((extraSouvenirsKg - 0.5).toFixed(1)))
+                    )
+                  }
+                  disabled={extraSouvenirsKg <= 0}
+                  aria-label="Decrease extra souvenirs weight"
+                  className="min-h-[44px] min-w-[44px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-active)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+                <span className="min-w-[54px] text-center text-xs font-mono-data font-semibold tabular-nums text-[var(--text-primary)]">
+                  +{extraSouvenirsKg.toFixed(1)} kg
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeExtraSouvenirsKg(
+                      Math.min(12, Number((extraSouvenirsKg + 0.5).toFixed(1)))
+                    )
+                  }
+                  disabled={extraSouvenirsKg >= 12}
+                  aria-label="Increase extra souvenirs weight"
+                  className="min-h-[44px] min-w-[44px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-active)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="range"
+              min="0"
+              max="12"
+              step="0.5"
+              value={extraSouvenirsKg}
+              onChange={(e) => onChangeExtraSouvenirsKg(Number(e.target.value))}
+              aria-label="Extra souvenirs weight in kilograms"
+              className="w-full accent-[var(--ink-solid-bg)] cursor-pointer"
+            />
+          </div>
+        )}
+
+        {!isReturning && returnHaulItems.length > 0 && (
+          <p className="text-xs text-[var(--text-muted)] tabular-nums">
+            {returnHaulItems.length} logged souvenir{' '}
+            {returnHaulItems.length === 1 ? 'haul' : 'hauls'} (+
+            {formatKg(loggedHaulCheckInG + loggedHaulCarryOnG)}) saved for Returning (KIX → CEB) mode.
+          </p>
+        )}
 
         <div className="space-y-5">
           {/* Check-In 20.0 kg */}

@@ -39,7 +39,7 @@ import {
   type AssistantVisionLens,
   type AssistantVoiceIntent,
 } from '../lib/tripAssistantApi';
-import { AssistantActionChip } from './assistant/AssistantActionChip';
+import { AssistantActionGroup } from './assistant/AssistantActionChip';
 import {
   MessageContent,
   unwrapPossiblyMalformedJsonReply,
@@ -299,10 +299,12 @@ export function TripAssistantDrawer({
     fxRate,
     includeUsj,
     dayNotes,
+    journalEntries,
     pollVotes,
     profile,
     liveWeather,
     activeDayId,
+    simulatedOsakaDay,
     isOffline,
   } = useTripStore();
 
@@ -511,6 +513,7 @@ export function TripAssistantDrawer({
       const tripContext = buildTripAiContext({
         activeTab,
         activeDayId,
+        simulatedOsakaDay,
         profile,
         checklist,
         packingItems,
@@ -518,6 +521,7 @@ export function TripAssistantDrawer({
         fxRate,
         includeUsj,
         dayNotes,
+        journalEntries,
         pollVotes,
         liveWeather,
       });
@@ -669,6 +673,7 @@ export function TripAssistantDrawer({
       fxRate,
       includeUsj,
       inputText,
+      journalEntries,
       liveWeather,
       messages,
       packingItems,
@@ -676,6 +681,7 @@ export function TripAssistantDrawer({
       profile,
       responseMode,
       sending,
+      simulatedOsakaDay,
     ]
   );
 
@@ -1300,20 +1306,15 @@ export function TripAssistantDrawer({
                           </div>
                         )}
 
-                        {/* 1-Tap Executable App Actions */}
+                        {/* 1-Tap Executable App Actions (+ Multi-Action Apply All / Undo All) */}
                         {!isStreamingThis && msg.actions && msg.actions.length > 0 && (
-                          <div className="flex flex-wrap gap-2 w-full">
-                            {msg.actions.map((act, idx) => (
-                              <AssistantActionChip
-                                key={`${msg.id}-act-${idx}`}
-                                actionKey={`${msg.id}-act-${idx}`}
-                                action={act}
-                                speech={speech}
-                                onNavigateTab={onNavigateTab}
-                                onCloseDrawer={closeAssistant}
-                              />
-                            ))}
-                          </div>
+                          <AssistantActionGroup
+                            messageId={msg.id}
+                            actions={msg.actions}
+                            speech={speech}
+                            onNavigateTab={onNavigateTab}
+                            onCloseDrawer={closeAssistant}
+                          />
                         )}
 
                         {/* Follow-up Suggestion Chips */}

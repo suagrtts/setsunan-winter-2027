@@ -17,7 +17,11 @@ import {
 } from 'lucide-react';
 import { PACKING_WARNINGS, PROGRAM_INFO } from '../data/tripData';
 import { useTripStore, type PackingItem } from '../lib/store';
-import { LuggageWeightCard } from './packing/LuggageWeightCard';
+import {
+  isReturnHaulItem,
+  LuggageWeightCard,
+  type FlightDirectionMode,
+} from './packing/LuggageWeightCard';
 
 type PackingCategory = PackingItem['category'];
 
@@ -134,6 +138,9 @@ export function PackingView() {
   const prefersReduced = useReducedMotion();
 
   const [weightMode, setWeightMode] = useState<'packed' | 'all'>('packed');
+  const [flightDirection, setFlightDirection] =
+    useState<FlightDirectionMode>('going');
+  const [extraSouvenirsKg, setExtraSouvenirsKg] = useState<number>(0);
   const [selectedBag, setSelectedBag] = useState<'all' | PackingItem['bag']>('all');
   const [selectedCategory, setSelectedCategory] = useState<'All' | PackingCategory>('All');
   const [searchQuery, setSearchQuery] = useState('');
@@ -256,6 +263,10 @@ export function PackingView() {
         items={packingItems}
         weightMode={weightMode}
         onChangeWeightMode={setWeightMode}
+        flightDirection={flightDirection}
+        onChangeFlightDirection={setFlightDirection}
+        extraSouvenirsKg={extraSouvenirsKg}
+        onChangeExtraSouvenirsKg={setExtraSouvenirsKg}
       />
 
       {/* Consolidated Calm Neutral Japan Packing Reminders (Zero Colored Boxes) */}
@@ -791,6 +802,7 @@ export function PackingView() {
                         <span className="font-mono-data tabular-nums">
                           {formatItemWeight(item.weightG)}
                         </span>
+                        {isReturnHaulItem(item) ? ' · Return haul' : ''}
                       </p>
 
                       {item.note && (
