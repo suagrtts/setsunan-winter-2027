@@ -13,6 +13,7 @@ import {
   MicOff,
   Minimize2,
   RotateCcw,
+  Square,
   Volume2,
   VolumeX,
   X,
@@ -21,11 +22,13 @@ import type { AppTab, ToolkitSubTab } from '../data/tripData';
 import { useTripStore } from '../lib/store';
 import { buildTripAiContext } from '../lib/tripAiContext';
 import {
-  askTripAssistant,
   compressImageForAi,
+  sanitizeAssistantReply,
+  streamTripAssistant,
   type AssistantErrorCode,
   type AssistantImageInput,
   type AssistantMessage,
+  type AssistantMode,
 } from '../lib/tripAssistantApi';
 import { AssistantActionChip } from './assistant/AssistantActionChip';
 import {
@@ -41,8 +44,6 @@ const SUPABASE_FUNCTIONS_URL =
 const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
 const JAPANESE_PHRASE_EXTRACT_RE =
   /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF][\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF\u3000-\u303F！？・ー、。]*/g;
-
-type ResponseMode = 'fast' | 'detailed';
 
 const THINKING_PHASES = [
   'Checking your Osaka schedule…',
@@ -247,10 +248,12 @@ export function TripAssistantDrawer({
   const [attachedImage, setAttachedImage] = useState<AssistantImageInput | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [streamingHasText, setStreamingHasText] = useState(false);
   const [thinkingStep, setThinkingStep] = useState(0);
   const [notice, setNotice] = useState<NoticeState | null>(null);
   const [wideMode, setWideMode] = useState(false);
-  const [responseMode, setResponseMode] = useState<ResponseMode>('fast');
+  const [responseMode, setResponseMode] = useState<AssistantMode>('fast');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
 
@@ -261,6 +264,8 @@ export function TripAssistantDrawer({
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const voiceBaseTextRef = useRef<string>('');
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const streamingMsgIdRef = useRef<string | null>(null);
 
   const openTaskCount = useMemo(
     () => checklist.filter((item) => !item.isDone).length,
@@ -334,20 +339,30 @@ export function TripAssistantDrawer({
     }
   }, [assistantOpen, listening, stopVoiceInput]);
 
+  const stopGenerating = useCallback(() => {
+    const controller = abortControllerRef.current;
+    if (controller) {
+      controller.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       stopVoiceInput();
+      stopGenerating();
     };
-  }, [stopVoiceInput]);
+  }, [stopGenerating, stopVoiceInput]);
 
-  // Persist conversation cleanly in sessionStorage
+  // Persist conversation cleanly in sessionStorage (skip mid-stream thrash until settled or message count changes)
   useEffect(() => {
+    if (sending) return;
     writeStoredMessages(messages);
-  }, [messages]);
+  }, [messages, sending]);
 
-  // Rotate calm thinking indicator while waiting on Gemini
+  // Rotate calm thinking indicator while waiting for first streamed chunk
   useEffect(() => {
-    if (!sending) {
+    if (!sending || streamingHasText) {
       setThinkingStep(0);
       return;
     }
@@ -355,7 +370,7 @@ export function TripAssistantDrawer({
       setThinkingStep((prev) => (prev + 1) % THINKING_PHASES.length);
     }, 1700);
     return () => window.clearInterval(timer);
-  }, [sending]);
+  }, [sending, streamingHasText]);
 
   // Escape to close drawer + stop audio/voice
   useEffect(() => {
@@ -381,14 +396,15 @@ export function TripAssistantDrawer({
     return () => window.clearTimeout(timer);
   }, [assistantOpen]);
 
-  // Scroll to bottom when messages or loading state change
+  // Gently keep latest streamed line in view
+  const latestMessageLen = messages.length > 0 ? messages[messages.length - 1].text.length : 0;
   useEffect(() => {
     if (!assistantOpen) return;
     scrollEndRef.current?.scrollIntoView({
-      behavior: prefersReduced ? 'auto' : 'smooth',
+      behavior: prefersReduced || streamingHasText ? 'auto' : 'smooth',
       block: 'end',
     });
-  }, [assistantOpen, messages.length, notice, prefersReduced, sending]);
+  }, [assistantOpen, latestMessageLen, messages.length, notice, prefersReduced, sending, streamingHasText]);
 
   const sendMessage = useCallback(
     async (overrideText?: string) => {
@@ -415,13 +431,21 @@ export function TripAssistantDrawer({
         imagePreviewUrl: compactThumb ?? imageToSend?.previewUrl,
       };
 
+      const draftAssistantId = makeMessageId();
       const nextHistory = [...messages, userMsg];
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      streamingMsgIdRef.current = draftAssistantId;
+
       setMessages(nextHistory);
       setInputText('');
       setAttachedImage(null);
       setImageError(null);
       setNotice(null);
       setSending(true);
+      setStreamingMsgId(draftAssistantId);
+      setStreamingHasText(false);
 
       const tripContext = buildTripAiContext({
         activeTab,
@@ -437,7 +461,9 @@ export function TripAssistantDrawer({
         liveWeather,
       });
 
-      const res = await askTripAssistant({
+      let accumulated = '';
+
+      const res = await streamTripAssistant({
         messages: nextHistory.slice(-12).map((m) => ({ role: m.role, text: m.text })),
         tripContext,
         image: imageToSend
@@ -445,11 +471,54 @@ export function TripAssistantDrawer({
           : undefined,
         activeTab,
         mode: responseMode,
+        signal: controller.signal,
+        onDelta: (chunk) => {
+          if (!chunk || streamingMsgIdRef.current !== draftAssistantId) return;
+          accumulated += chunk;
+          const liveText = accumulated;
+          setStreamingHasText(true);
+          setMessages((prev) => {
+            const exists = prev.some((m) => m.id === draftAssistantId);
+            if (!exists) {
+              return [
+                ...prev,
+                {
+                  id: draftAssistantId,
+                  role: 'assistant',
+                  text: liveText,
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+            }
+            return prev.map((m) =>
+              m.id === draftAssistantId ? { ...m, text: liveText } : m
+            );
+          });
+        },
       });
 
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+
+      // If New chat wiped this stream while in flight, ignore late completion
+      if (streamingMsgIdRef.current !== draftAssistantId) {
+        setSending(false);
+        setStreamingMsgId(null);
+        setStreamingHasText(false);
+        return;
+      }
+
+      streamingMsgIdRef.current = null;
       setSending(false);
+      setStreamingMsgId(null);
+      setStreamingHasText(false);
 
       if (!res.ok) {
+        // Remove empty draft bubble if nothing streamed before error
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== draftAssistantId || m.text.trim().length > 0)
+        );
         setNotice({
           code: res.code ?? 'ERROR',
           message:
@@ -459,21 +528,71 @@ export function TripAssistantDrawer({
         return;
       }
 
-      const cleanReply = unwrapPossiblyMalformedJsonReply(
-        res.reply || 'Done — let me know if you need anything else for Osaka.'
+      const finalText = unwrapPossiblyMalformedJsonReply(
+        sanitizeAssistantReply(res.reply ?? accumulated)
       );
 
-      const assistantMsg: AssistantMessage = {
-        id: makeMessageId(),
-        role: 'assistant',
-        text: cleanReply,
-        createdAt: new Date().toISOString(),
-        actions: res.actions && res.actions.length > 0 ? res.actions : undefined,
-        followUps: res.followUps && res.followUps.length > 0 ? res.followUps : undefined,
-        model: res.model,
-      };
+      if (res.aborted) {
+        if (finalText) {
+          setMessages((prev) => {
+            const exists = prev.some((m) => m.id === draftAssistantId);
+            if (!exists) {
+              return [
+                ...prev,
+                {
+                  id: draftAssistantId,
+                  role: 'assistant',
+                  text: finalText,
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+            }
+            return prev.map((m) =>
+              m.id === draftAssistantId ? { ...m, text: finalText } : m
+            );
+          });
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== draftAssistantId));
+        }
+        return;
+      }
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      const settledText =
+        finalText || 'Done — let me know if you need anything else for Osaka.';
+
+      const finalActions =
+        res.actions && res.actions.length > 0 ? res.actions : undefined;
+      const finalFollowUps =
+        res.followUps && res.followUps.length > 0 ? res.followUps : undefined;
+
+      setMessages((prev) => {
+        const exists = prev.some((m) => m.id === draftAssistantId);
+        if (!exists) {
+          return [
+            ...prev,
+            {
+              id: draftAssistantId,
+              role: 'assistant',
+              text: settledText,
+              createdAt: new Date().toISOString(),
+              actions: finalActions,
+              followUps: finalFollowUps,
+              model: res.model,
+            },
+          ];
+        }
+        return prev.map((m) =>
+          m.id === draftAssistantId
+            ? {
+                ...m,
+                text: settledText,
+                actions: finalActions,
+                followUps: finalFollowUps,
+                model: res.model,
+              }
+            : m
+        );
+      });
     },
     [
       activeDayId,
@@ -549,6 +668,11 @@ export function TripAssistantDrawer({
   const handleNewChat = () => {
     speech.stop();
     stopVoiceInput();
+    streamingMsgIdRef.current = null;
+    stopGenerating();
+    setSending(false);
+    setStreamingMsgId(null);
+    setStreamingHasText(false);
     setMessages([]);
     setNotice(null);
     setAttachedImage(null);
@@ -723,6 +847,8 @@ export function TripAssistantDrawer({
                 <div className="space-y-5">
                   {messages.map((msg) => {
                     const isUser = msg.role === 'user';
+                    const isStreamingThis =
+                      !isUser && sending && streamingMsgId === msg.id;
                     const cleanText = isUser
                       ? msg.text
                       : unwrapPossiblyMalformedJsonReply(msg.text);
@@ -769,12 +895,20 @@ export function TripAssistantDrawer({
                           {isUser ? (
                             <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                           ) : (
-                            <MessageContent content={cleanText} />
+                            <div>
+                              <MessageContent content={cleanText} />
+                              {isStreamingThis && !prefersReduced && (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block w-[2px] h-4 mt-1 align-middle bg-[var(--text-primary)] animate-pulse"
+                                />
+                              )}
+                            </div>
                           )}
                         </div>
 
-                        {/* Per-Message Utility Strip (Copy + Speak Japanese when applicable) */}
-                        {!isUser && (
+                        {/* Per-Message Utility Strip (shown once message finishes streaming) */}
+                        {!isUser && !isStreamingThis && (
                           <div className="flex flex-wrap items-center gap-1 -mt-1">
                             <button
                               type="button"
@@ -865,8 +999,8 @@ export function TripAssistantDrawer({
                 </div>
               )}
 
-              {/* Calm Rotating Thinking Indicator + Structured Skeleton */}
-              {sending && (
+              {/* Calm Rotating Thinking Indicator (visible until first streamed token arrives) */}
+              {sending && !streamingHasText && (
                 <div
                   aria-live="polite"
                   aria-label="Trip Assistant is replying"
@@ -1122,14 +1256,26 @@ export function TripAssistantDrawer({
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={sending || (!inputText.trim() && !attachedImage)}
-                  aria-label="Send message"
-                  className="btn-primary !min-w-[44px] !px-3 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
-                </button>
+                {sending ? (
+                  <button
+                    type="button"
+                    onClick={stopGenerating}
+                    aria-label="Stop generating"
+                    title="Stop generating"
+                    className="btn-primary !min-w-[44px] !px-3 shrink-0"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" strokeWidth={2} />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!inputText.trim() && !attachedImage}
+                    aria-label="Send message"
+                    className="btn-primary !min-w-[44px] !px-3 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <ArrowUp className="w-4 h-4" strokeWidth={2.2} />
+                  </button>
+                )}
               </form>
             </footer>
           </motion.aside>

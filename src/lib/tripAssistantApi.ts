@@ -78,6 +78,7 @@ export interface AssistantResponse {
   model?: string;
   code?: AssistantErrorCode;
   error?: string;
+  aborted?: boolean;
 }
 
 export type AssistantMode = 'fast' | 'detailed';
@@ -88,6 +89,11 @@ export interface AskTripAssistantParams {
   image?: { base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' };
   activeTab?: AppTab;
   mode?: AssistantMode;
+}
+
+export interface StreamTripAssistantParams extends AskTripAssistantParams {
+  signal?: AbortSignal;
+  onDelta: (chunkText: string) => void;
 }
 
 /**
@@ -140,12 +146,22 @@ function extractJsonStringField(raw: string, fieldName: string): string | null {
   return out.trim();
 }
 
+const KANSAI_META_MARKER = '<<<KANSAI_META>>>';
+
+function stripKansaiMeta(text: string): string {
+  const idx = text.indexOf(KANSAI_META_MARKER);
+  if (idx !== -1) {
+    return text.slice(0, idx).trim();
+  }
+  return text.replace(/<<<KANSAI_META>>>[\s\S]*$/i, '').trim();
+}
+
 /**
  * Defensive client-side safeguard: ensures students NEVER see raw
- * `{"reply":"...` JSON syntax even if a server reply was truncated mid-stream.
+ * `{"reply":"...` JSON syntax or `<<<KANSAI_META>>>` markers.
  */
 export function sanitizeAssistantReply(text: string): string {
-  const trimmed = (text ?? '').trim();
+  const trimmed = stripKansaiMeta(text ?? '');
   if (!trimmed) return '';
 
   const fenceStripped = trimmed
@@ -157,11 +173,11 @@ export function sanitizeAssistantReply(text: string): string {
     try {
       const parsed = JSON.parse(fenceStripped) as { reply?: unknown };
       if (typeof parsed?.reply === 'string' && parsed.reply.trim()) {
-        return parsed.reply.trim();
+        return stripKansaiMeta(parsed.reply.trim());
       }
     } catch {
       const extracted = extractJsonStringField(fenceStripped, 'reply');
-      if (extracted) return extracted;
+      if (extracted) return stripKansaiMeta(extracted);
     }
   }
 
@@ -260,6 +276,7 @@ export async function askTripAssistant(
           : undefined,
         activeTab: params.activeTab,
         mode: params.mode ?? 'fast',
+        stream: false,
       },
     });
 
@@ -316,6 +333,266 @@ export async function askTripAssistant(
       model: data.model ?? 'gemini-helium',
     };
   } catch {
+    return {
+      ok: false,
+      code: 'FUNCTION_UNAVAILABLE',
+      error: 'Could not connect to the Trip Assistant backend right now.',
+    };
+  }
+}
+
+interface StreamSseEvent {
+  type?: 'delta' | 'done' | 'error';
+  text?: string;
+  actions?: AssistantAction[];
+  followUps?: string[];
+  model?: string;
+  code?: AssistantErrorCode;
+  error?: string;
+}
+
+/**
+ * Streams live SSE text chunks from `trip-assistant` while staying 100%
+ * backwards-compatible with non-streaming JSON responses and clean AbortSignal cancellation.
+ */
+export async function streamTripAssistant(
+  params: StreamTripAssistantParams
+): Promise<AssistantResponse> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      code: 'OFFLINE',
+      error:
+        'You are offline right now. Reconnect to Wi-Fi or mobile data to ask the Trip Assistant.',
+    };
+  }
+
+  const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+
+  if (!isSupabaseConfigured || !supabase || !supabaseUrl || !supabaseAnonKey) {
+    return {
+      ok: false,
+      code: 'FUNCTION_UNAVAILABLE',
+      error: 'Cloud assistant service is not connected in this environment.',
+    };
+  }
+
+  let accumulatedReply = '';
+  let insideMetaBlock = false;
+  let actions: AssistantAction[] = [];
+  let followUps: string[] = [];
+  let model = 'gemini-helium';
+
+  const emitCleanDelta = (chunk: string) => {
+    if (!chunk || insideMetaBlock) return;
+    const prev = accumulatedReply;
+    const combined = prev + chunk;
+    const markerIdx = combined.indexOf(KANSAI_META_MARKER);
+    if (markerIdx !== -1) {
+      insideMetaBlock = true;
+      const safeSlice = combined.slice(prev.length, markerIdx);
+      if (safeSlice) {
+        accumulatedReply += safeSlice;
+        params.onDelta(safeSlice);
+      }
+      return;
+    }
+    accumulatedReply = combined;
+    params.onDelta(chunk);
+  };
+
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const accessToken = session?.access_token;
+    if (!accessToken) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        error: 'Please sign in with an approved student account to use the Trip Assistant.',
+      };
+    }
+
+    const response = await fetch(`${supabaseUrl}/functions/v1/trip-assistant`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json',
+        Authorization: `Bearer ${accessToken}`,
+        apikey: supabaseAnonKey,
+      },
+      body: JSON.stringify({
+        messages: params.messages.slice(-12),
+        tripContext: params.tripContext,
+        image: params.image
+          ? { base64: params.image.base64, mimeType: params.image.mimeType }
+          : undefined,
+        activeTab: params.activeTab,
+        mode: params.mode ?? 'fast',
+        stream: true,
+      }),
+      signal: params.signal,
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        error: 'Please sign in with an approved student account to use the Trip Assistant.',
+      };
+    }
+
+    if (response.status === 404) {
+      return {
+        ok: false,
+        code: 'FUNCTION_UNAVAILABLE',
+        error: 'The Trip Assistant backend function has not been deployed to Supabase yet.',
+      };
+    }
+
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+
+    // Live SSE streaming path
+    if (contentType.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const processEventBlock = (block: string): AssistantResponse | null => {
+        const lines = block.split(/\r?\n/);
+        const dataLines = lines
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim());
+        if (dataLines.length === 0) return null;
+
+        const rawPayload = dataLines.join('\n');
+        if (!rawPayload || rawPayload === '[DONE]') return null;
+
+        let evt: StreamSseEvent;
+        try {
+          evt = JSON.parse(rawPayload) as StreamSseEvent;
+        } catch {
+          return null;
+        }
+
+        if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text.length > 0) {
+          emitCleanDelta(evt.text);
+        } else if (evt.type === 'done') {
+          if (Array.isArray(evt.actions)) actions = evt.actions;
+          if (Array.isArray(evt.followUps)) followUps = evt.followUps;
+          if (typeof evt.model === 'string' && evt.model) model = evt.model;
+        } else if (evt.type === 'error') {
+          return {
+            ok: false,
+            code: evt.code ?? 'ERROR',
+            error: evt.error ?? 'Trip Assistant could not answer right now.',
+          };
+        }
+        return null;
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let splitIdx = buffer.search(/\r?\n\r?\n/);
+        while (splitIdx !== -1) {
+          const sepLen = buffer.slice(splitIdx).startsWith('\r\n\r\n') ? 4 : 2;
+          const block = buffer.slice(0, splitIdx);
+          buffer = buffer.slice(splitIdx + sepLen);
+          const errorResult = processEventBlock(block);
+          if (errorResult) return errorResult;
+          splitIdx = buffer.search(/\r?\n\r?\n/);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const errorResult = processEventBlock(buffer);
+        if (errorResult) return errorResult;
+      }
+
+      const finalReply = sanitizeAssistantReply(accumulatedReply);
+      if (!finalReply) {
+        return {
+          ok: false,
+          code: 'ERROR',
+          error: 'No reply was received. Please try asking again.',
+        };
+      }
+
+      return {
+        ok: true,
+        reply: finalReply,
+        actions,
+        followUps,
+        model,
+      };
+    }
+
+    // Backwards-compatible JSON path (MISSING_GEMINI_KEY, older Edge Function, or structured JSON)
+    let jsonData: AssistantResponse | null = null;
+    try {
+      jsonData = (await response.json()) as AssistantResponse;
+    } catch {
+      jsonData = null;
+    }
+
+    if (!response.ok && (!jsonData || jsonData.ok !== false)) {
+      return {
+        ok: false,
+        code: response.status === 404 ? 'FUNCTION_UNAVAILABLE' : 'ERROR',
+        error: `Trip Assistant returned HTTP ${response.status}. Please try again.`,
+      };
+    }
+
+    if (!jsonData) {
+      return {
+        ok: false,
+        code: 'FUNCTION_UNAVAILABLE',
+        error: 'Empty response from Trip Assistant service.',
+      };
+    }
+
+    if (!jsonData.ok) {
+      return {
+        ok: false,
+        code: jsonData.code ?? 'ERROR',
+        error: jsonData.error ?? 'Trip Assistant could not answer right now.',
+      };
+    }
+
+    const cleanReply = sanitizeAssistantReply(jsonData.reply ?? '');
+    if (cleanReply) {
+      params.onDelta(cleanReply);
+    }
+
+    return {
+      ok: true,
+      reply: cleanReply,
+      actions: Array.isArray(jsonData.actions) ? jsonData.actions : [],
+      followUps: Array.isArray(jsonData.followUps) ? jsonData.followUps : [],
+      model: jsonData.model ?? 'gemini-helium',
+    };
+  } catch (err) {
+    if (
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError') ||
+      params.signal?.aborted
+    ) {
+      return {
+        ok: true,
+        reply: sanitizeAssistantReply(accumulatedReply),
+        actions: [],
+        followUps: [],
+        model,
+        aborted: true,
+      };
+    }
+
     return {
       ok: false,
       code: 'FUNCTION_UNAVAILABLE',

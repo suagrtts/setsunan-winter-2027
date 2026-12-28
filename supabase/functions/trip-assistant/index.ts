@@ -2,6 +2,8 @@ import { GoogleGenAI } from 'npm:@google/genai@3.12.0';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const MODEL_ID = 'gemini-helium';
+const META_START_MARKER = '<<<KANSAI_META>>>';
+const META_END_MARKER = '<<<END_KANSAI_META>>>';
 const MAX_MESSAGES = 14;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_CONTEXT_CHARS = 18000;
@@ -64,6 +66,7 @@ interface TripAssistantRequest {
   image?: IncomingImage;
   activeTab?: string;
   mode?: AssistantMode;
+  stream?: boolean;
 }
 
 type AssistantAction =
@@ -127,66 +130,6 @@ type AssistantAction =
       english: string;
     };
 
-const RESPONSE_JSON_SCHEMA = {
-  type: 'object',
-  properties: {
-    reply: {
-      type: 'string',
-      description:
-        'Concise, scannable Markdown answer in plain everyday student English. Never use sparkle emojis.',
-    },
-    actions: {
-      type: 'array',
-      description:
-        '0 to 3 directly useful one-tap actions for the student app. Leave empty when no action is needed.',
-      items: {
-        type: 'object',
-        properties: {
-          type: {
-            type: 'string',
-            enum: [
-              'add_expense',
-              'add_day_note',
-              'add_packing_item',
-              'navigate',
-              'speak_japanese',
-            ],
-          },
-          label: {
-            type: 'string',
-            description: 'Short button label, e.g. "Log ¥1,450 · Ichiran Ramen".',
-          },
-          title: { type: 'string' },
-          amountJpy: { type: 'number' },
-          category: { type: 'string' },
-          paymentMethod: { type: 'string' },
-          spentDate: { type: 'string' },
-          tripDay: { type: 'string' },
-          timeSlot: { type: 'string' },
-          location: { type: 'string' },
-          notes: { type: 'string' },
-          weightG: { type: 'integer' },
-          bag: { type: 'string' },
-          isEssential: { type: 'boolean' },
-          note: { type: 'string' },
-          tab: { type: 'string' },
-          dayId: { type: 'string' },
-          japanese: { type: 'string' },
-          romaji: { type: 'string' },
-          english: { type: 'string' },
-        },
-        required: ['type', 'label'],
-      },
-    },
-    followUps: {
-      type: 'array',
-      description: '2 short natural follow-up questions the student may ask next.',
-      items: { type: 'string' },
-    },
-  },
-  required: ['reply', 'actions', 'followUps'],
-};
-
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -207,24 +150,28 @@ function buildSystemInstruction(
     activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
   const lengthRule =
     mode === 'detailed'
-      ? 'Provide thorough, well-structured Markdown (bullet lists, bold key steps, or compact tables when comparing options) with practical Osaka tips.'
-      : 'Keep answers concise, crisp, and scannable (bullet points, bold key steps, under ~220 words unless the student explicitly asks for a full detailed plan).';
+      ? 'Give a thorough, well-structured Markdown reply (bullet lists, bold key steps, or compact tables when comparing options) with practical Osaka tips.'
+      : 'Keep replies crisp, scannable, and under ~220 words (bullet points and bold key steps) unless the student asks for a longer plan.';
 
   return [
     "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
     '',
     'CORE RULES:',
-    '1. Ground every trip fact strictly in the <trip_context> block below (live deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, and phrases). Never invent fake train lines, bus stops, prices, or deadlines.',
-    `2. Write in warm, clear, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
+    '1. Ground every trip fact strictly in <trip_context> below (deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, and phrases). Whenever asked to cite or verify program details, quote exact dates, addresses, train lines, bus numbers, and Yen + PHP figures directly from <trip_context>. Never invent fake routes, prices, or deadlines.',
+    `2. Write in warm, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
     '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
     '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
-    '5. Output valid JSON matching the schema with `reply`, `actions` (0 to 3 items), and `followUps` (2 short prompts).',
-    '6. Only include an item in `actions` when it directly helps the student act right now:',
-    '   - `add_expense`: requires `label`, `title`, `amountJpy` (>0), `category` (one of: "Program & Docs", "Flights & Insurance", "Transit", "Food & Meals", "Connectivity", "Sightseeing & Shopping"), `paymentMethod` (one of: "Cash", "ICOCA", "Card", "GCash / GoTyme"), optional `spentDate` (YYYY-MM-DD), optional `notes`.',
-    '   - `add_day_note`: requires `label`, `tripDay` (YYYY-MM-DD between 2027-01-17 and 2027-01-29), `title`, optional `timeSlot`, `location`, `notes`.',
-    '   - `add_packing_item`: requires `label`, `title`, `category` (one of: "Documents", "Winter Layering", "Tech & Power", "Toiletries & Meds", "Extras"), `weightG` (integer grams >= 0), `bag` (one of: "carry-on", "check-in", "worn"), optional `isEssential`, optional `note`.',
-    '   - `navigate`: requires `label`, `tab` (one of: "overview", "itinerary", "transit", "budget", "packing", "toolkit"), optional `dayId` (YYYY-MM-DD between 2027-01-17 and 2027-01-29 when jumping to a schedule day).',
-    '   - `speak_japanese`: requires `label`, `japanese` (kanji/kana), `romaji`, `english`.',
+    '5. OUTPUT FORMAT (IMPORTANT):',
+    '   - First, stream your full, natural Markdown answer directly as plain Markdown (DO NOT wrap the reply in JSON or code fences).',
+    `   - Then, on a brand-new final line after your reply, ALWAYS append a single compact metadata line using these exact delimiters:`,
+    `     ${META_START_MARKER}{"actions":[...],"followUps":["...","..."]}${META_END_MARKER}`,
+    '   - Keep `actions` as `[]` if no action is directly helpful (max 3 items), and provide 2 short natural `followUps` questions.',
+    '   - Supported `actions` objects (ONLY include when directly helpful right now):',
+    '     * `add_expense`: `{"type":"add_expense","label":"Log ¥1,450 · Ichiran Ramen","title":"Ichiran Ramen","amountJpy":1450,"category":"Food & Meals","paymentMethod":"Cash","spentDate":"2027-01-18"}` (categories: "Program & Docs", "Flights & Insurance", "Transit", "Food & Meals", "Connectivity", "Sightseeing & Shopping"; paymentMethod: "Cash", "ICOCA", "Card", "GCash / GoTyme").',
+    '     * `add_day_note`: `{"type":"add_day_note","label":"Save note to Jan 21","tripDay":"2027-01-21","title":"Matcha stop","timeSlot":"15:00","location":"Uji","notes":"..."}` (tripDay: YYYY-MM-DD between 2027-01-17 and 2027-01-29).',
+    '     * `add_packing_item`: `{"type":"add_packing_item","label":"Pack Heattech gloves","title":"Heattech gloves","category":"Winter Layering","weightG":80,"bag":"carry-on","isEssential":true}` (categories: "Documents", "Winter Layering", "Tech & Power", "Toiletries & Meds", "Extras"; bag: "carry-on", "check-in", "worn").',
+    '     * `navigate`: `{"type":"navigate","label":"Open Trains & Maps","tab":"transit","dayId":"2027-01-17"}` (tab: "overview", "itinerary", "transit", "budget", "packing", "toolkit"; dayId optional).',
+    '     * `speak_japanese`: `{"type":"speak_japanese","label":"Listen in Japanese","japanese":"豚肉抜きでお願いします","romaji":"Butaniku nuki de onegaishimasu","english":"No pork, please"}`.',
     '',
     `Current screen tab: ${safeTab}`,
     '',
@@ -392,114 +339,151 @@ function sanitizeFollowUps(raw: unknown): string[] {
     .slice(0, 3);
 }
 
-function extractReplyFromMalformedJson(source: string): string | null {
-  const trimmed = source.trim();
-  if (!trimmed.startsWith('{')) return null;
-
-  const keyMatch = /"reply"\s*:\s*"/.exec(trimmed);
-  if (!keyMatch) return null;
-
-  let i = keyMatch.index + keyMatch[0].length;
-  let out = '';
-
-  while (i < trimmed.length) {
-    const ch = trimmed[i];
-    if (ch === '"') {
-      // Proper closing quote of the "reply" string value
-      break;
-    }
-    if (ch === '\\') {
-      if (i + 1 >= trimmed.length) {
-        // Truncated right on a trailing escape slash
-        break;
-      }
-      const esc = trimmed[i + 1];
-      if (esc === '"') {
-        out += '"';
-        i += 2;
-      } else if (esc === '\\') {
-        out += '\\';
-        i += 2;
-      } else if (esc === '/') {
-        out += '/';
-        i += 2;
-      } else if (esc === 'n') {
-        out += '\n';
-        i += 2;
-      } else if (esc === 'r') {
-        out += '\r';
-        i += 2;
-      } else if (esc === 't') {
-        out += '\t';
-        i += 2;
-      } else if (esc === 'b') {
-        out += '\b';
-        i += 2;
-      } else if (esc === 'f') {
-        out += '\f';
-        i += 2;
-      } else if (esc === 'u') {
-        const hex = trimmed.slice(i + 2, i + 6);
-        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-          out += String.fromCharCode(parseInt(hex, 16));
-          i += 6;
-        } else {
-          // Truncated mid-\uXXXX escape
-          break;
-        }
-      } else {
-        out += esc;
-        i += 2;
-      }
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-
-  const cleaned = out.trim();
-  return cleaned.length > 0 ? cleaned : null;
-}
-
-function parseAssistantOutput(rawText: string): {
-  reply: string;
+function parseMetaJson(rawMeta: string): {
   actions: AssistantAction[];
   followUps: string[];
 } {
-  const trimmed = rawText.trim();
-  const withoutFences = trimmed
+  const withoutEnd = rawMeta.split(META_END_MARKER)[0] ?? rawMeta;
+  const cleaned = withoutEnd
+    .trim()
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
 
+  if (!cleaned) return { actions: [], followUps: [] };
+
   try {
-    const parsed = JSON.parse(withoutFences) as Record<string, unknown>;
-    const reply =
-      typeof parsed.reply === 'string' && parsed.reply.trim()
-        ? parsed.reply.trim()
-        : trimmed;
+    const parsed = JSON.parse(cleaned) as Record<string, unknown>;
     return {
-      reply,
       actions: sanitizeActions(parsed.actions),
       followUps: sanitizeFollowUps(parsed.followUps),
     };
   } catch {
-    const recoveredReply = extractReplyFromMalformedJson(withoutFences);
-    if (recoveredReply) {
-      return {
-        reply: recoveredReply,
-        actions: [],
-        followUps: [],
-      };
+    const startBrace = cleaned.indexOf('{');
+    const endBrace = cleaned.lastIndexOf('}');
+    if (startBrace !== -1 && endBrace > startBrace) {
+      try {
+        const sliced = JSON.parse(
+          cleaned.slice(startBrace, endBrace + 1)
+        ) as Record<string, unknown>;
+        return {
+          actions: sanitizeActions(sliced.actions),
+          followUps: sanitizeFollowUps(sliced.followUps),
+        };
+      } catch {
+        // Ignore malformed metadata; never break the reply
+      }
     }
+    return { actions: [], followUps: [] };
+  }
+}
+
+function splitMarkdownAndMeta(rawText: string): {
+  reply: string;
+  actions: AssistantAction[];
+  followUps: string[];
+} {
+  const markerIdx = rawText.indexOf(META_START_MARKER);
+  if (markerIdx === -1) {
     return {
-      reply:
-        withoutFences ||
-        'Sorry, I could not generate a reply. Please try again.',
+      reply: rawText.trim(),
       actions: [],
       followUps: [],
     };
   }
+  const reply = rawText.slice(0, markerIdx).trimEnd();
+  const metaPart = rawText.slice(markerIdx + META_START_MARKER.length);
+  const { actions, followUps } = parseMetaJson(metaPart);
+  return { reply, actions, followUps };
+}
+
+/**
+ * Marker-safe streaming filter that holds back at most META_START_MARKER.length
+ * characters whenever a partial `<<<KANSAI_META>>>` prefix could span chunks,
+ * ensuring the delimiter never flashes in the client UI.
+ */
+class MetaStreamSplitter {
+  private pending = '';
+  private inMeta = false;
+  private metaBuffer = '';
+
+  push(chunk: string): string {
+    if (!chunk) return '';
+    if (this.inMeta) {
+      this.metaBuffer += chunk;
+      return '';
+    }
+
+    this.pending += chunk;
+    const markerIdx = this.pending.indexOf(META_START_MARKER);
+    if (markerIdx !== -1) {
+      const safeOut = this.pending.slice(0, markerIdx);
+      this.metaBuffer = this.pending.slice(
+        markerIdx + META_START_MARKER.length
+      );
+      this.pending = '';
+      this.inMeta = true;
+      return safeOut;
+    }
+
+    // Hold back the shortest suffix that could be a prefix of META_START_MARKER
+    let holdLen = 0;
+    const maxCheck = Math.min(this.pending.length, META_START_MARKER.length - 1);
+    for (let len = maxCheck; len >= 1; len -= 1) {
+      if (this.pending.endsWith(META_START_MARKER.slice(0, len))) {
+        holdLen = len;
+        break;
+      }
+    }
+
+    if (holdLen === 0) {
+      const out = this.pending;
+      this.pending = '';
+      return out;
+    }
+
+    const safeOut = this.pending.slice(0, this.pending.length - holdLen);
+    this.pending = this.pending.slice(this.pending.length - holdLen);
+    return safeOut;
+  }
+
+  finish(): {
+    remainingText: string;
+    actions: AssistantAction[];
+    followUps: string[];
+  } {
+    if (this.inMeta) {
+      const { actions, followUps } = parseMetaJson(this.metaBuffer);
+      return { remainingText: '', actions, followUps };
+    }
+    const remainingText = this.pending;
+    this.pending = '';
+    return { remainingText, actions: [], followUps: [] };
+  }
+}
+
+function extractTextFromInteraction(interaction: unknown): string {
+  if (!interaction || typeof interaction !== 'object') return '';
+  const obj = interaction as {
+    output_text?: string | null;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+  };
+  if (typeof obj.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text;
+  }
+  const parts: string[] = [];
+  for (const step of obj.steps ?? []) {
+    if (step.type !== 'model_output') continue;
+    for (const item of step.content ?? []) {
+      if (item.type === 'text' && typeof item.text === 'string') {
+        parts.push(item.text);
+      }
+    }
+  }
+  return parts.join('');
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -576,7 +560,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  // 2. Guard Gemini API key (HTTP 200 so supabase.functions.invoke exposes structured `code`)
+  // 2. Guard Gemini API key (HTTP 200 JSON so client reads structured `code`)
   const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
   if (!apiKey) {
     return jsonResponse({
@@ -654,7 +638,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  // Ensure the final turn belongs to the user
   if (normalizedMessages[normalizedMessages.length - 1].role !== 'user') {
     return jsonResponse(
       {
@@ -703,7 +686,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // 4. Build stateless Interactions API input steps (store: false for student privacy)
-  // Keep up to the last 12 turns for token efficiency.
   const recentMessages = normalizedMessages.slice(-12);
   const lastIndex = recentMessages.length - 1;
 
@@ -743,48 +725,192 @@ Deno.serve(async (req: Request): Promise<Response> => {
     payload.mode === 'detailed' ? 'detailed' : 'fast';
   const generationConfig =
     mode === 'detailed'
-      ? { thinking_level: 'medium' as const, max_output_tokens: 6144 }
-      : { thinking_level: 'minimal' as const, max_output_tokens: 4096 };
+      ? { thinking_level: 'low' as const, max_output_tokens: 8192 }
+      : { thinking_level: 'minimal' as const, max_output_tokens: 8192 };
 
-  // 5. Invoke Gemini Helium via @google/genai Interactions API (default v1)
-  try {
-    const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: MODEL_ID,
-      store: false,
-      system_instruction: buildSystemInstruction(
-        tripContext,
-        payload.activeTab,
-        mode
-      ),
-      input: inputSteps,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: RESPONSE_JSON_SCHEMA,
-      },
-      generation_config: generationConfig,
-    });
+  const systemInstruction = buildSystemInstruction(
+    tripContext,
+    payload.activeTab,
+    mode
+  );
+  const ai = new GoogleGenAI({ apiKey });
 
-    const rawText = interaction.output_text ?? '';
-    const parsed = parseAssistantOutput(rawText);
+  // 5A. Non-streaming JSON mode (backwards-compatible when stream === false)
+  if (payload.stream === false) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: MODEL_ID,
+        store: false,
+        system_instruction: systemInstruction,
+        input: inputSteps,
+        generation_config: generationConfig,
+      });
 
-    return jsonResponse({
-      ok: true,
-      reply: parsed.reply,
-      actions: parsed.actions,
-      followUps: parsed.followUps,
-      model: MODEL_ID,
-    });
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Gemini request failed unexpectedly.';
-    console.error('[trip-assistant] Gemini error:', message);
-    return jsonResponse({
-      ok: false,
-      code: 'ERROR',
-      error:
-        'Could not reach Gemini right now. Please try again in a moment.',
-    });
+      let rawText = extractTextFromInteraction(interaction);
+      if (!rawText.trim()) {
+        const retry = await ai.interactions.create({
+          model: MODEL_ID,
+          store: false,
+          system_instruction: systemInstruction,
+          input: inputSteps,
+          generation_config: {
+            thinking_level: 'minimal',
+            max_output_tokens: 4096,
+          },
+        });
+        rawText = extractTextFromInteraction(retry);
+      }
+
+      const parsed = splitMarkdownAndMeta(rawText);
+      if (!parsed.reply) {
+        return jsonResponse({
+          ok: false,
+          code: 'ERROR',
+          error:
+            'Could not generate an answer for that prompt. Please rephrase and try again.',
+        });
+      }
+
+      return jsonResponse({
+        ok: true,
+        reply: parsed.reply,
+        actions: parsed.actions,
+        followUps: parsed.followUps,
+        model: MODEL_ID,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Gemini request failed unexpectedly.';
+      console.error('[trip-assistant] Non-stream Gemini error:', message);
+      return jsonResponse({
+        ok: false,
+        code: 'ERROR',
+        error:
+          'Could not reach Gemini right now. Please try again in a moment.',
+      });
+    }
   }
+
+  // 5B. Live SSE Streaming mode (default when payload.stream !== false)
+  const encoder = new TextEncoder();
+  const formatSse = (data: Record<string, unknown>): Uint8Array =>
+    encoder.encode(`data: ${JSON.stringify(data)}\n\n`);
+
+  const sseStream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const sendEvent = (data: Record<string, unknown>) => {
+        try {
+          controller.enqueue(formatSse(data));
+        } catch {
+          // Client disconnected
+        }
+      };
+
+      const splitter = new MetaStreamSplitter();
+      let emittedChars = 0;
+
+      try {
+        const stream = await ai.interactions.create({
+          model: MODEL_ID,
+          store: false,
+          stream: true,
+          system_instruction: systemInstruction,
+          input: inputSteps,
+          generation_config: generationConfig,
+        });
+
+        for await (const event of stream) {
+          if (
+            event.event_type === 'step.delta' &&
+            event.delta?.type === 'text' &&
+            typeof event.delta.text === 'string' &&
+            event.delta.text.length > 0
+          ) {
+            const safeDelta = splitter.push(event.delta.text);
+            if (safeDelta) {
+              emittedChars += safeDelta.length;
+              sendEvent({ type: 'delta', text: safeDelta });
+            }
+          }
+        }
+
+        const finalized = splitter.finish();
+        if (finalized.remainingText) {
+          emittedChars += finalized.remainingText.length;
+          sendEvent({ type: 'delta', text: finalized.remainingText });
+        }
+
+        let actions = finalized.actions;
+        let followUps = finalized.followUps;
+
+        // Zero-empty-reply guarantee: auto-retry once with fast non-streaming call
+        if (emittedChars === 0) {
+          const fallback = await ai.interactions.create({
+            model: MODEL_ID,
+            store: false,
+            system_instruction: systemInstruction,
+            input: inputSteps,
+            generation_config: {
+              thinking_level: 'minimal',
+              max_output_tokens: 4096,
+            },
+          });
+          const fallbackRaw = extractTextFromInteraction(fallback);
+          const parsedFallback = splitMarkdownAndMeta(fallbackRaw);
+
+          if (parsedFallback.reply) {
+            emittedChars = parsedFallback.reply.length;
+            actions = parsedFallback.actions;
+            followUps = parsedFallback.followUps;
+            sendEvent({ type: 'delta', text: parsedFallback.reply });
+          } else {
+            sendEvent({
+              type: 'error',
+              code: 'ERROR',
+              error:
+                'Could not generate a response right now. Please try asking again.',
+            });
+            controller.close();
+            return;
+          }
+        }
+
+        sendEvent({
+          type: 'done',
+          actions,
+          followUps,
+          model: MODEL_ID,
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Gemini streaming failed unexpectedly.';
+        console.error('[trip-assistant] Stream Gemini error:', message);
+        sendEvent({
+          type: 'error',
+          code: 'ERROR',
+          error:
+            'Could not reach Gemini right now. Please try again in a moment.',
+        });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // Already closed
+        }
+      }
+    },
+  });
+
+  return new Response(sseStream, {
+    status: 200,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  });
 });
