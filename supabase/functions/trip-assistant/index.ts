@@ -1,5 +1,5 @@
-import { GoogleGenAI } from '@google/genai';
-import { createClient } from '@supabase/supabase-js';
+import { GoogleGenAI } from 'npm:@google/genai@3.12.0';
+import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const MODEL_ID = 'gemini-helium';
 const MAX_MESSAGES = 14;
