@@ -20,6 +20,7 @@ interface MapNode {
   routeLine: string;
   mapsUrl: string;
   kanjiKey?: KanjiLocationKey;
+  scheduledLabel?: string;
   pathToNoe: string;
 }
 
@@ -83,6 +84,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'JR Kansai Airport Rapid (Cars 1–4 only) → Tennoji → Kyobashi → Keihan Local',
     mapsUrl: KEY_LOCATIONS.kix.mapsUrl,
     kanjiKey: 'kix',
+    scheduledLabel: 'Sun, Jan 17 & Fri, Jan 29',
     pathToNoe: 'M 420 230 L 420 358 L 365 392 L 245 392',
   },
   {
@@ -130,6 +132,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'Official Setsunan Field Trip (Thu Jan 21) · Byodoin Temple & Uji River',
     mapsUrl:
       'https://www.google.com/maps/search/?api=1&query=Byodoin+Temple+Uji+Kyoto',
+    scheduledLabel: 'Scheduled Thu, Jan 21',
     pathToNoe: 'M 420 230 L 495 162 L 562 112 L 655 112',
   },
   {
@@ -159,6 +162,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'Direct Keihan Main Line to Gion-Shijo · Easy ride straight after Saturday Wadaiko',
     mapsUrl:
       'https://www.google.com/maps/dir/?api=1&origin=Noe+Station+Osaka&destination=Gion+Shijo+Station+Kyoto&travelmode=transit',
+    scheduledLabel: 'Suggested Sat, Jan 23',
     pathToNoe: 'M 420 230 L 495 162 L 562 112 L 655 112 L 725 66 L 805 44',
   },
   {
@@ -217,6 +221,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'Keihan Local → Kyobashi → JR Loop → Nishikujo → JR Yumesaki Line',
     mapsUrl:
       'https://www.google.com/maps/dir/?api=1&origin=Noe+Station+Osaka&destination=Universal+Studios+Japan&travelmode=transit',
+    scheduledLabel: 'Free Day Option · Sun, Jan 24',
     pathToNoe: 'M 420 230 L 420 295 L 265 280 L 168 280',
   },
   {
@@ -232,6 +237,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'Keihan Local → Kyobashi → JR Loop → Tsuruhashi → Kintetsu-Nara Rapid',
     mapsUrl:
       'https://www.google.com/maps/dir/?api=1&origin=Noe+Station+Osaka&destination=Nara+Park&travelmode=transit',
+    scheduledLabel: 'Free Day Option · Sun, Jan 24',
     pathToNoe: 'M 420 230 L 420 328 L 575 328 L 735 318',
   },
   {
@@ -263,6 +269,7 @@ const MAP_NODES: MapNode[] = [
     routeLine: 'Official Setsunan Field Trip (Tue Jan 26) across Akashi Kaikyo Bridge',
     mapsUrl:
       'https://www.google.com/maps/search/?api=1&query=Awaji+Island+Hyogo+Japan',
+    scheduledLabel: 'Scheduled Tue, Jan 26',
     pathToNoe: 'M 420 230 L 420 295 L 340 266 L 265 196 L 130 196 L 68 264',
   },
 ];
@@ -394,20 +401,58 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
             <path d="M 420 328 L 575 328 L 735 318" />
           </g>
 
-          {/* Animated Highlighted Route Path from Noe Dorm */}
+          {/* Animated Highlighted Route Path + Gliding Commuter Train Dot from Noe Dorm */}
           {selectedNode.id !== 'noe' && (
-            <motion.path
-              key={selectedNode.id}
-              d={selectedNode.pathToNoe}
-              fill="none"
-              stroke="var(--text-primary)"
-              strokeWidth="4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.4 }}
-              animate={{ pathLength: 1, opacity: 1 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            />
+            <>
+              <motion.path
+                key={selectedNode.id}
+                d={selectedNode.pathToNoe}
+                fill="none"
+                stroke="var(--text-primary)"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                initial={prefersReducedMotion ? false : { pathLength: 0, opacity: 0.4 }}
+                animate={{ pathLength: 1, opacity: 1 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              />
+              {!prefersReducedMotion && (
+                <g
+                  key={`train-dot-${selectedNode.id}`}
+                  aria-hidden="true"
+                  data-testid="rail-map-train-dot"
+                  data-motion-loop
+                >
+                  <circle
+                    r="5.5"
+                    fill="var(--bg-surface)"
+                    stroke="var(--text-primary)"
+                    strokeWidth="2"
+                  >
+                    <animateMotion
+                      dur="2.8s"
+                      repeatCount="indefinite"
+                      path={selectedNode.pathToNoe}
+                      keyPoints="0;1"
+                      keyTimes="0;1"
+                      calcMode="spline"
+                      keySplines="0.4 0 0.2 1"
+                    />
+                  </circle>
+                  <circle r="2.2" fill="var(--text-primary)">
+                    <animateMotion
+                      dur="2.8s"
+                      repeatCount="indefinite"
+                      path={selectedNode.pathToNoe}
+                      keyPoints="0;1"
+                      keyTimes="0;1"
+                      calcMode="spline"
+                      keySplines="0.4 0 0.2 1"
+                    />
+                  </circle>
+                </g>
+              )}
+            </>
           )}
 
           {/* Interactive Station Nodes */}
@@ -566,13 +611,18 @@ export function KansaiRailMap({ onOpenKanjiCard }: KansaiRailMapProps) {
           className="surface-subtle p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
         >
           <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <span className="text-sm font-semibold text-[var(--text-primary)]">
                 {selectedNode.label}
               </span>
               <span className="font-jp text-xs text-[var(--text-muted)]">
                 {selectedNode.jp}
               </span>
+              {selectedNode.scheduledLabel && (
+                <span className="chip-neutral">
+                  {selectedNode.scheduledLabel}
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

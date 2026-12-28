@@ -13,6 +13,8 @@ import {
   CreditCard,
   ExternalLink,
   Luggage,
+  MapPin,
+  MessageSquare,
   PlaneLanding,
   PlaneTakeoff,
   Printer,
@@ -25,9 +27,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ITINERARY_DAYS,
   KEY_LOCATIONS,
   PROGRAM_INFO,
   type AppTab,
+  type ItineraryDay,
   type ToolkitSubTab,
 } from '../data/tripData';
 import { useTripStore, type ChecklistStateItem } from '../lib/store';
@@ -143,6 +147,85 @@ function WeatherGlyph({ code }: { code: number }) {
   return <Cloud className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" strokeWidth={1.75} />;
 }
 
+function FlightMeridianArc({
+  arrivalFlight,
+  countdown,
+}: {
+  arrivalFlight: string;
+  countdown: CountdownParts;
+}) {
+  const statusChip =
+    countdown.phase === 'upcoming'
+      ? `${countdown.days}d ${String(countdown.hours).padStart(2, '0')}h to takeoff`
+      : countdown.phase === 'active'
+        ? `Day ${countdown.activeDay} of 13 in Osaka`
+        : 'Trip completed';
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="font-mono-data text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            CEB
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)]">Cebu · PHT</div>
+        </div>
+
+        <div className="flex-1 min-w-[110px] px-2">
+          <svg
+            viewBox="0 0 240 42"
+            fill="none"
+            className="w-full h-9 overflow-visible"
+            aria-label="Flight route from Cebu to Osaka Kansai Airport"
+          >
+            <path
+              d="M 8 32 Q 120 -6 232 32"
+              stroke="var(--border-strong)"
+              strokeWidth="1.25"
+              strokeDasharray="3 4"
+              strokeLinecap="round"
+            />
+            <circle cx="8" cy="32" r="3" fill="var(--text-primary)" />
+            <circle
+              cx="232"
+              cy="32"
+              r="3.2"
+              fill="var(--bg-surface)"
+              stroke="var(--text-primary)"
+              strokeWidth="1.75"
+            />
+            {/* Minimal monochrome airplane at arc apex */}
+            <g transform="translate(120, 12) rotate(0)">
+              <path
+                d="M -6 0 L 6 0 M 0 -5 L 3 0 L 0 5 M -5 -2.5 L -3 0 L -5 2.5"
+                stroke="var(--text-primary)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          </svg>
+        </div>
+
+        <div className="text-right">
+          <div className="font-mono-data text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            KIX
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)]">Osaka · JST</div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-mono-data">
+        <span>2,970 km · ~4h 15m · +1h JST</span>
+        <span>
+          {arrivalFlight.trim() ? `${arrivalFlight.trim().toUpperCase()} · ` : ''}
+          {statusChip}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function shiftHHMM(timeStr: string, deltaMinutes: number): string {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim());
   if (!match) return '--:--';
@@ -171,6 +254,10 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
     flywireDrawerOpen,
     openFlywireDrawer,
     closeFlywireDrawer,
+    openAssistant,
+    setActiveDayId,
+    simulatedOsakaDay,
+    setSimulatedOsakaDay,
   } = useTripStore();
 
   const shouldReduceMotion = useReducedMotion();
@@ -184,6 +271,7 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   const [weatherOpen, setWeatherOpen] = useState(false);
   const [flightShared, setFlightShared] = useState(false);
   const [flightSharing, setFlightSharing] = useState(false);
+  const [dormKanjiOpen, setDormKanjiOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [flywireStepsDone, setFlywireStepsDone] = useState<number[]>([]);
 
@@ -204,15 +292,32 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
   }, []);
 
   useEffect(() => {
-    if (!flywireDrawerOpen) return;
+    if (!flywireDrawerOpen && !dormKanjiOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeFlywireDrawer();
+      if (e.key === 'Escape') {
+        if (dormKanjiOpen) setDormKanjiOpen(false);
+        else closeFlywireDrawer();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeFlywireDrawer, flywireDrawerOpen]);
+  }, [closeFlywireDrawer, dormKanjiOpen, flywireDrawerOpen]);
 
   const countdown = useMemo(() => getCountdownParts(nowMs), [nowMs]);
+
+  // Active On-The-Ground Osaka Day: auto-activates Jan 17–29, 2027 OR via Preview toggle
+  const osakaModeDay: ItineraryDay | null = useMemo(() => {
+    if (simulatedOsakaDay) {
+      return ITINERARY_DAYS.find((d) => d.dateIso === simulatedOsakaDay) ?? ITINERARY_DAYS[4];
+    }
+    if (countdown.phase === 'active') {
+      return ITINERARY_DAYS[Math.max(0, Math.min(12, countdown.activeDay - 1))] ?? null;
+    }
+    return null;
+  }, [countdown.activeDay, countdown.phase, simulatedOsakaDay]);
+
+  const isPreviewingOsaka = Boolean(simulatedOsakaDay);
+  const inOsakaMode = Boolean(osakaModeDay);
 
   const handleTaskToggle = useCallback(
     (item: ChecklistStateItem) => {
@@ -438,48 +543,121 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
       {/* Row 1: Calm Spacious Hero + Dynamic Up Next */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-[var(--text-muted)]">
-              {greeting} · {PROGRAM_INFO.datesLabel} · Osaka
-            </p>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[var(--text-muted)]">
+                {inOsakaMode && osakaModeDay
+                  ? `In Osaka · Day ${osakaModeDay.dayNumber} of 13 · ${osakaModeDay.weekday}, ${osakaModeDay.shortDate}`
+                  : `${greeting} · ${PROGRAM_INFO.datesLabel} · Osaka`}
+              </p>
+
+              {countdown.phase !== 'active' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSimulatedOsakaDay(isPreviewingOsaka ? null : '2027-01-21')
+                  }
+                  className="min-h-[44px] -my-2 -mr-2 px-2.5 rounded-[8px] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                >
+                  {isPreviewingOsaka ? 'Back to Countdown' : 'Preview Osaka Day'}
+                </button>
+              )}
+            </div>
+
             <h1 className="text-2xl sm:text-[32px] font-semibold tracking-[-0.03em] leading-[1.15] text-[var(--text-primary)]">
-              Setsunan University Winter Program 2027
+              {inOsakaMode && osakaModeDay
+                ? osakaModeDay.title
+                : 'Setsunan University Winter Program 2027'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-[54ch] leading-relaxed">
-              Your deadlines, 13-day schedule, Osaka train directions from the dorm, and winter
-              packing checklist.
+              {inOsakaMode && osakaModeDay
+                ? `${osakaModeDay.freeTimePlan.area} — ${osakaModeDay.freeTimePlan.headline}.`
+                : 'Your deadlines, 13-day schedule, Osaka train directions from the dorm, and winter packing checklist.'}
             </p>
           </div>
 
           <div className="border-y border-[var(--border-subtle)] py-5 space-y-5">
-            {countdown.phase === 'upcoming' ? (
-              <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)]">
-                {[
-                  { label: 'Days', value: String(countdown.days).padStart(2, '0') },
-                  { label: 'Hours', value: String(countdown.hours).padStart(2, '0') },
-                  { label: 'Minutes', value: String(countdown.minutes).padStart(2, '0') },
-                  { label: 'Seconds', value: String(countdown.seconds).padStart(2, '0') },
-                ].map((unit) => (
-                  <div key={unit.label} className="px-2 sm:px-4 first:pl-0 last:pr-0">
-                    <div className="font-mono-data text-2xl sm:text-[30px] font-semibold text-[var(--text-primary)] leading-none">
-                      {unit.value}
-                    </div>
-                    <div className="text-xs text-[var(--text-muted)] mt-2">{unit.label}</div>
+            {inOsakaMode && osakaModeDay ? (
+              <div className="space-y-4">
+                {/* Inline Day Picker Strip while previewing Osaka Mode */}
+                {isPreviewingOsaka && (
+                  <div
+                    role="tablist"
+                    aria-label="Preview Osaka trip day"
+                    className="flex items-center gap-1 overflow-x-auto scrollbar-none pb-1"
+                  >
+                    {ITINERARY_DAYS.map((day) => {
+                      const active = day.dateIso === osakaModeDay.dateIso;
+                      return (
+                        <button
+                          key={day.dateIso}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setSimulatedOsakaDay(day.dateIso)}
+                          className={`min-h-[44px] px-2.5 rounded-[8px] text-xs font-mono-data shrink-0 transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--ink-solid-bg)] text-[var(--ink-solid-fg)] font-semibold'
+                              : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          D{day.dayNumber} · {day.shortDate.replace('Jan ', '1/')}
+                        </button>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-[var(--text-muted)]">Trip status (Osaka JST)</div>
-                  <div className="text-xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">
-                    {countdown.phase === 'active'
-                      ? `In Osaka — Day ${countdown.activeDay} of 13`
-                      : 'Winter Program 2027 Completed'}
+                )}
+
+                {/* Live On-The-Ground Morning / Class / Afternoon Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Leave dorm</div>
+                    <div className="font-mono-data text-base font-semibold text-[var(--text-primary)] mt-0.5">
+                      {osakaModeDay.leaveDormTime ?? 'Flexible'}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      {osakaModeDay.campusDay ? 'Noe → Neyagawashi' : 'No classes today'}
+                    </div>
+                  </div>
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Main schedule</div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
+                      {osakaModeDay.officialSessions[0]?.title}
+                    </div>
+                  </div>
+                  <div className="surface-subtle p-3.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">Afternoon plan</div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)] mt-1 line-clamp-2">
+                      {osakaModeDay.freeTimePlan.area}
+                    </div>
                   </div>
                 </div>
-                <TrainFront className="w-5 h-5 text-[var(--text-muted)]" />
               </div>
+            ) : (
+              <>
+                <FlightMeridianArc
+                  arrivalFlight={profile.arrivalFlight}
+                  countdown={countdown}
+                />
+
+                {countdown.phase === 'upcoming' && (
+                  <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)] pt-4 border-t border-[var(--border-subtle)]">
+                    {[
+                      { label: 'Days', value: String(countdown.days).padStart(2, '0') },
+                      { label: 'Hours', value: String(countdown.hours).padStart(2, '0') },
+                      { label: 'Minutes', value: String(countdown.minutes).padStart(2, '0') },
+                      { label: 'Seconds', value: String(countdown.seconds).padStart(2, '0') },
+                    ].map((unit) => (
+                      <div key={unit.label} className="px-2 sm:px-4 first:pl-0 last:pr-0">
+                        <div className="font-mono-data text-2xl sm:text-[28px] font-semibold text-[var(--text-primary)] leading-none">
+                          {unit.value}
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] mt-1.5">{unit.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
 
             {/* Monochrome 4-Segment Trip Progress Bar */}
@@ -549,121 +727,204 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
             </div>
           </div>
 
-          {/* Dynamic Primary CTA (tracks #1 urgent open task) + Always-Reachable Flywire / Schedule link */}
+          {/* Dynamic Primary CTA (tracks On-The-Ground Osaka Day OR #1 urgent open task) */}
           <div className="flex flex-wrap items-center gap-3">
-            {heroCta ? (
-              heroCta.kind === 'flywire' ? (
-                <button type="button" onClick={openFlywireDrawer} className="btn-primary">
-                  <CreditCard className="w-4 h-4" />
-                  {heroCta.label}
-                </button>
-              ) : heroCta.kind === 'external' && heroCta.item.actionUrl ? (
-                <a
-                  href={heroCta.item.actionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-primary"
-                >
-                  {heroCta.label}
-                  <ExternalLink className="w-4 h-4" />
-                </a>
-              ) : heroCta.kind === 'flight' ? (
-                <button type="button" onClick={openFlightConfigurator} className="btn-primary">
-                  <PlaneLanding className="w-4 h-4" />
-                  {heroCta.label}
-                </button>
-              ) : heroCta.kind === 'packing' ? (
+            {inOsakaMode && osakaModeDay ? (
+              <>
                 <button
                   type="button"
-                  onClick={() => onNavigateTab('packing')}
+                  onClick={() =>
+                    openAssistant(
+                      `Give me a practical game plan for Day ${osakaModeDay.dayNumber} (${osakaModeDay.weekday}, ${osakaModeDay.shortDate}): ${osakaModeDay.title}. Include exact train steps, what to wear, and Yen + PHP food tips around ${osakaModeDay.freeTimePlan.area}.`
+                    )
+                  }
                   className="btn-primary"
                 >
-                  <Luggage className="w-4 h-4" />
-                  {heroCta.label}
+                  <MessageSquare className="w-4 h-4" />
+                  Ask AI about today
                 </button>
-              ) : (
                 <button
                   type="button"
-                  onClick={() => handleTaskToggle(heroCta.item)}
-                  className="btn-primary"
+                  onClick={() => setDormKanjiOpen(true)}
+                  className="btn-secondary"
                 >
-                  <Check className="w-4 h-4" />
-                  {heroCta.label}
+                  <MapPin className="w-4 h-4" />
+                  Show Dorm Kanji
                 </button>
-              )
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveDayId(osakaModeDay.dateIso);
+                    onNavigateTab('itinerary');
+                  }}
+                  className="btn-ghost text-xs sm:text-sm"
+                >
+                  Full day details
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('itinerary')}
-                className="btn-primary"
-              >
-                View 13-Day Schedule
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-
-            {heroCta?.kind !== 'flywire' && (
-              <button
-                type="button"
-                onClick={openFlywireDrawer}
-                className="btn-ghost text-xs sm:text-sm"
-              >
-                {flywireIsDone ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
-                    Flywire paid · View guide
-                  </>
+              <>
+                {heroCta ? (
+                  heroCta.kind === 'flywire' ? (
+                    <button type="button" onClick={openFlywireDrawer} className="btn-primary">
+                      <CreditCard className="w-4 h-4" />
+                      {heroCta.label}
+                    </button>
+                  ) : heroCta.kind === 'external' && heroCta.item.actionUrl ? (
+                    <a
+                      href={heroCta.item.actionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-primary"
+                    >
+                      {heroCta.label}
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  ) : heroCta.kind === 'flight' ? (
+                    <button type="button" onClick={openFlightConfigurator} className="btn-primary">
+                      <PlaneLanding className="w-4 h-4" />
+                      {heroCta.label}
+                    </button>
+                  ) : heroCta.kind === 'packing' ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('packing')}
+                      className="btn-primary"
+                    >
+                      <Luggage className="w-4 h-4" />
+                      {heroCta.label}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleTaskToggle(heroCta.item)}
+                      className="btn-primary"
+                    >
+                      <Check className="w-4 h-4" />
+                      {heroCta.label}
+                    </button>
+                  )
                 ) : (
-                  <>
-                    <CreditCard className="w-4 h-4 text-[var(--text-muted)]" />
-                    Flywire ¥85,000 guide
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('itinerary')}
+                    className="btn-primary"
+                  >
+                    View 13-Day Schedule
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
                 )}
-              </button>
-            )}
 
-            {heroCta?.kind === 'flywire' && (
-              <button
-                type="button"
-                onClick={() => onNavigateTab('itinerary')}
-                className="btn-ghost"
-              >
-                View schedule
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
+                {heroCta?.kind !== 'flywire' && (
+                  <button
+                    type="button"
+                    onClick={openFlywireDrawer}
+                    className="btn-ghost text-xs sm:text-sm"
+                  >
+                    {flywireIsDone ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--accent-done)]" />
+                        Flywire paid · View guide
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard className="w-4 h-4 text-[var(--text-muted)]" />
+                        Flywire ¥85,000 guide
+                      </>
+                    )}
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={openPrintSheet}
-              className="btn-ghost text-xs sm:text-sm"
-            >
-              <Printer className="w-4 h-4 text-[var(--text-muted)]" />
-              Pocket PDF
-            </button>
+                {heroCta?.kind === 'flywire' && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('itinerary')}
+                    className="btn-ghost"
+                  >
+                    View schedule
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openPrintSheet}
+                  className="btn-ghost text-xs sm:text-sm"
+                >
+                  <Printer className="w-4 h-4 text-[var(--text-muted)]" />
+                  Pocket PDF
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Dynamic Up Next Card (always spotlights #1 highest-urgency open task) */}
+        {/* Dynamic Up Next Card (Today's Osaka Schedule in Osaka Mode OR #1 open task pre-trip) */}
         <div className="lg:col-span-5 surface-card p-6 sm:p-8 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Up Next</h2>
-              {checklistModel.nextUrgent && (
-                <span
-                  className={`text-xs font-medium ${
-                    checklistModel.nextUrgent.urgency === 'urgent'
-                      ? 'text-[var(--accent-urgent)]'
-                      : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  {checklistModel.nextUrgent.dueLabel}
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                {inOsakaMode && osakaModeDay ? `Day ${osakaModeDay.dayNumber} Schedule` : 'Up Next'}
+              </h2>
+              {inOsakaMode && osakaModeDay ? (
+                <span className="font-mono-data text-xs text-[var(--text-muted)]">
+                  {osakaModeDay.weekday}, {osakaModeDay.shortDate}
                 </span>
+              ) : (
+                checklistModel.nextUrgent && (
+                  <span
+                    className={`text-xs font-medium ${
+                      checklistModel.nextUrgent.urgency === 'urgent'
+                        ? 'text-[var(--accent-urgent)]'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {checklistModel.nextUrgent.dueLabel}
+                  </span>
+                )
               )}
             </div>
 
             <AnimatePresence mode="wait" initial={false}>
-              {checklistModel.nextUrgent ? (
+              {inOsakaMode && osakaModeDay ? (
+                <motion.div
+                  key={`osaka-${osakaModeDay.dateIso}`}
+                  initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={shouldReduceMotion ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-4"
+                >
+                  <ul className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)]">
+                    {osakaModeDay.officialSessions.map((session, i) => (
+                      <li key={i} className="py-2.5 flex items-baseline justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium text-[var(--text-primary)]">
+                            {session.title}
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)]">
+                            {session.instructor ? `${session.instructor} · ` : ''}
+                            {session.location}
+                          </div>
+                        </div>
+                        <span className="font-mono-data text-[11px] text-[var(--text-secondary)] shrink-0">
+                          {session.time}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="space-y-1">
+                    <div className="text-xs font-medium text-[var(--text-muted)]">
+                      Afternoon highlight
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {osakaModeDay.freeTimePlan.summary}
+                    </p>
+                  </div>
+                </motion.div>
+              ) : checklistModel.nextUrgent ? (
                 <motion.div
                   key={checklistModel.nextUrgent.itemKey}
                   initial={shouldReduceMotion ? false : { opacity: 0, y: 4 }}
@@ -1371,6 +1632,97 @@ export function OverviewDashboard({ onNavigateTab }: OverviewDashboardProps) {
               Undo
             </button>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Dorm Kanji Show-to-Driver Modal (from Osaka Day Mode) */}
+      <AnimatePresence>
+        {dormKanjiOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dorm-kanji-title"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setDormKanjiOpen(false)}
+              className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+            />
+
+            <motion.div
+              initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={shouldReduceMotion ? undefined : { opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-full max-w-lg rounded-[18px] bg-white text-[#141413] p-6 sm:p-8 space-y-5"
+              style={{ boxShadow: 'var(--shadow-modal)' }}
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="text-xs font-medium text-[#575752]">
+                  Show to Taxi Driver or Station Staff
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDormKanjiOpen(false)}
+                  aria-label="Close Dorm Kanji card"
+                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-[8px] text-[#575752] hover:bg-[#f3f3ef] cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3 border-y border-black/10 py-5">
+                <div className="font-jp text-xs text-[#575752]">
+                  この住所までお願いします。
+                </div>
+                <h2
+                  id="dorm-kanji-title"
+                  className="font-jp text-2xl sm:text-3xl font-bold leading-snug text-[#141413]"
+                >
+                  {KEY_LOCATIONS.dorm.nameJp}
+                </h2>
+                <div className="font-jp text-lg sm:text-xl font-semibold text-[#141413]">
+                  {KEY_LOCATIONS.dorm.addressJp}
+                </div>
+                <div className="font-jp text-sm text-[#575752]">
+                  {KEY_LOCATIONS.dorm.stationJp}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#575752]">
+                <div>
+                  <div className="font-medium text-[#141413]">{KEY_LOCATIONS.dorm.nameEn}</div>
+                  <div className="font-mono-data mt-0.5">{KEY_LOCATIONS.dorm.phone}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyText(
+                      'dorm-jp',
+                      `${KEY_LOCATIONS.dorm.nameJp} ${KEY_LOCATIONS.dorm.addressJp}`
+                    )
+                  }
+                  className="min-h-[44px] px-3.5 rounded-[10px] bg-[#141413] text-white font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedKey === 'dorm-jp' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Japanese Address
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

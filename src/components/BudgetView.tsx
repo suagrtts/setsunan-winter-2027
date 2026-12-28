@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  Camera,
   Check,
   ChevronDown,
   Cloud,
@@ -196,12 +197,25 @@ export function BudgetView() {
     let totalJpy = 0;
     let totalPhp = 0;
     const uniqueDays = new Set<string>();
+    const byCategory = new Map<BudgetCategory, number>();
 
     for (const exp of expenses) {
       totalJpy += exp.amountJpy;
-      totalPhp += exp.amountJpy * exp.fxRate;
+      const expPhp = exp.amountJpy * exp.fxRate;
+      totalPhp += expPhp;
+      byCategory.set(exp.category, (byCategory.get(exp.category) ?? 0) + expPhp);
       if (exp.spentDate) uniqueDays.add(exp.spentDate);
     }
+
+    const categoryShares = Array.from(byCategory.entries())
+      .filter(([, php]) => php > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, php]) => ({
+        category: cat,
+        label: BUDGET_CATEGORY_LABELS[cat],
+        php,
+        pct: totalPhp > 0 ? Math.round((php / totalPhp) * 100) : 0,
+      }));
 
     const activeDays = uniqueDays.size;
     return {
@@ -210,6 +224,7 @@ export function BudgetView() {
       activeDays,
       dailyBurnJpy: activeDays > 0 ? totalJpy / activeDays : 0,
       dailyBurnPhp: activeDays > 0 ? totalPhp / activeDays : 0,
+      categoryShares,
     };
   }, [expenses]);
 
@@ -423,6 +438,67 @@ export function BudgetView() {
                 </p>
               </div>
             </div>
+
+            {/* Monochrome Category Spend Breakdown Bar (shown when expenses > 0) */}
+            {actualTotals.categoryShares.length > 0 && (
+              <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Spending by category
+                  </span>
+                  <span className="font-mono-data tabular-nums text-[var(--text-muted)]">
+                    {formatPhp(actualTotals.totalPhp)}
+                  </span>
+                </div>
+
+                <div
+                  className="h-2 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden flex gap-0.5"
+                  role="img"
+                  aria-label="Category spending breakdown"
+                >
+                  {actualTotals.categoryShares.map((seg, idx) => {
+                    const shadeOpacity = Math.max(0.24, 1 - idx * 0.18);
+                    return (
+                      <div
+                        key={seg.category}
+                        title={`${seg.label}: ${formatPhp(seg.php)} (${seg.pct}%)`}
+                        style={{
+                          width: `${Math.max(4, seg.pct)}%`,
+                          backgroundColor: 'var(--ink-solid-bg)',
+                          opacity: shadeOpacity,
+                        }}
+                        className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-200"
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                  {actualTotals.categoryShares.map((seg, idx) => {
+                    const shadeOpacity = Math.max(0.24, 1 - idx * 0.18);
+                    return (
+                      <span
+                        key={seg.category}
+                        className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: 'var(--ink-solid-bg)',
+                            opacity: shadeOpacity,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span>{seg.label}</span>
+                        <span className="font-mono-data text-[var(--text-muted)]">
+                          {seg.pct}%
+                        </span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-[var(--border-subtle)] pt-3.5 flex flex-col gap-2">
@@ -464,11 +540,24 @@ export function BudgetView() {
               Add trip fees or Osaka purchases in Yen or Pesos.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-mono-data text-[var(--text-muted)] tabular-nums mr-1">
               {expenses.length} {expenses.length === 1 ? 'item' : 'items'} ·{' '}
               {formatJpy(actualTotals.totalJpy)}
             </span>
+            <button
+              type="button"
+              onClick={() =>
+                openAssistant(
+                  'Read this Japanese receipt, list items with Yen and PHP prices, and give me a 1-tap action to log the total to Expenses.',
+                  'receipt'
+                )
+              }
+              className="btn-secondary !text-xs !px-3.5"
+            >
+              <Camera className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.9} />
+              <span>Scan Receipt (AI)</span>
+            </button>
             <button
               type="button"
               onClick={() => downloadExpensesCsv(expenses)}

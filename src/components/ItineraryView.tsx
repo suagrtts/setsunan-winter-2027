@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  LayoutGrid,
+  List,
   MessageSquare,
   ThermometerSnowflake,
 } from 'lucide-react';
@@ -29,6 +31,24 @@ interface ItineraryViewProps {
 }
 
 type DayFilterId = 'all' | 'classes' | 'trips-events' | 'free';
+type ScheduleViewMode = 'day' | 'glance';
+
+const JP_WEEKDAY_MAP: Record<string, string> = {
+  Sun: '日',
+  Mon: '月',
+  Tue: '火',
+  Wed: '水',
+  Thu: '木',
+  Fri: '金',
+  Sat: '土',
+};
+
+function formatJapaneseDate(day: ItineraryDay): string {
+  const num = Number.parseInt(day.shortDate.replace(/[^0-9]/g, ''), 10);
+  const jpDay = JP_WEEKDAY_MAP[day.weekday] ?? '';
+  if (!Number.isFinite(num)) return '';
+  return `1月${num}日${jpDay ? ` (${jpDay})` : ''}`;
+}
 
 const DAY_FILTERS: { id: DayFilterId; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -112,6 +132,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const { dayNotes, pollVotes, fxRate, activeDayId, setActiveDayId, openAssistant } =
     useTripStore();
 
+  const [viewMode, setViewMode] = useState<ScheduleViewMode>('day');
   const [dayFilter, setDayFilter] = useState<DayFilterId>('all');
   const [selectedDateIso, setSelectedDateIso] = useState<string>(() => {
     if (
@@ -132,6 +153,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   useEffect(() => {
     if (!activeDayId) return;
     if (ITINERARY_DAYS.some((d) => d.dateIso === activeDayId)) {
+      setViewMode('day');
       setDayFilter('all');
       setSelectedDateIso(activeDayId);
     }
@@ -190,9 +212,15 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const handleJumpToFreeDay = () => {
     const freeDay = ITINERARY_DAYS.find((d) => d.hasFreeDayPoll);
     if (freeDay) {
+      setViewMode('day');
       setDayFilter('all');
       selectDay(freeDay.dateIso);
     }
+  };
+
+  const handleOpenDayFromGlance = (dateIso: string) => {
+    selectDay(dateIso);
+    setViewMode('day');
   };
 
   const handleStepDay = (delta: number) => {
@@ -251,6 +279,51 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Day View | 13-Day Glance Segmented Switcher */}
+          <div
+            role="tablist"
+            aria-label="Schedule display mode"
+            className="inline-flex items-center p-1 rounded-[10px] bg-[var(--bg-subtle)] border border-[var(--border-default)]"
+          >
+            {(
+              [
+                { id: 'day' as const, label: 'Day View', Icon: List },
+                { id: 'glance' as const, label: '13-Day Glance', Icon: LayoutGrid },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = viewMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setViewMode(id)}
+                  className={`relative min-h-[44px] px-3 rounded-[8px] text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    active
+                      ? 'text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="schedule-view-mode-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 520, damping: 38 }
+                      }
+                      className="absolute inset-0 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-default)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <Icon className="w-3.5 h-3.5 relative z-10" strokeWidth={1.9} />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={handleExportCalendar}
@@ -273,7 +346,9 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
             type="button"
             onClick={handleJumpToFreeDay}
             className={
-              selectedDay.hasFreeDayPoll ? 'btn-primary' : 'btn-secondary'
+              selectedDay.hasFreeDayPoll && viewMode === 'day'
+                ? 'btn-primary'
+                : 'btn-secondary'
             }
           >
             <span>Jan 24 Group Poll</span>
@@ -282,29 +357,31 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
             </span>
           </button>
 
-          <div className="inline-flex items-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden">
-            <button
-              type="button"
-              disabled={selectedDayIndex === 0}
-              onClick={() => handleStepDay(-1)}
-              aria-label="Previous day"
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-            </button>
-            <span className="font-mono-data text-xs font-medium px-3 text-[var(--text-secondary)] border-x border-[var(--border-subtle)] tabular-nums">
-              {String(selectedDay.dayNumber).padStart(2, '0')} / 13
-            </span>
-            <button
-              type="button"
-              disabled={selectedDayIndex === ITINERARY_DAYS.length - 1}
-              onClick={() => handleStepDay(1)}
-              aria-label="Next day"
-              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" strokeWidth={2} />
-            </button>
-          </div>
+          {viewMode === 'day' && (
+            <div className="inline-flex items-center rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] overflow-hidden">
+              <button
+                type="button"
+                disabled={selectedDayIndex === 0}
+                onClick={() => handleStepDay(-1)}
+                aria-label="Previous day"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" strokeWidth={2} />
+              </button>
+              <span className="font-mono-data text-xs font-medium px-3 text-[var(--text-secondary)] border-x border-[var(--border-subtle)] tabular-nums">
+                {String(selectedDay.dayNumber).padStart(2, '0')} / 13
+              </span>
+              <button
+                type="button"
+                disabled={selectedDayIndex === ITINERARY_DAYS.length - 1}
+                onClick={() => handleStepDay(1)}
+                aria-label="Next day"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" strokeWidth={2} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -341,8 +418,85 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
         })}
       </div>
 
-      {/* Mobile & Tablet Horizontal Date Rail */}
-      <div className="lg:hidden">
+      {/* 13-Day Glance Architectural Overview OR Detailed Day View */}
+      {viewMode === 'glance' ? (
+        <div className="space-y-8">
+          {([1, 2] as const).map((weekNum) => {
+            const weekDays = filteredDays.filter((d) => d.week === weekNum);
+            if (weekDays.length === 0) return null;
+            return (
+              <section key={`glance-week-${weekNum}`} className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2 px-0.5">
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Week {weekNum}
+                  </h2>
+                  <span className="font-mono-data text-xs text-[var(--text-muted)] tabular-nums">
+                    {weekNum === 1 ? 'Jan 17 – Jan 24' : 'Jan 25 – Jan 29'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                  {weekDays.map((day) => {
+                    const isSelected = day.dateIso === selectedDay.dateIso;
+                    const dayVisited = day.freeTimePlan.highlights.filter(
+                      (_hl, idx) => Boolean(visitedSpots[`${day.dateIso}::${idx}`])
+                    ).length;
+                    const primaryEvent =
+                      day.officialSessions.find((s) => s.kind !== 'logistics')?.title ??
+                      day.officialSessions[0]?.title ??
+                      day.title;
+                    const noteCount = notesCountByDate[day.dateIso] ?? 0;
+
+                    return (
+                      <button
+                        key={`glance-${day.dateIso}`}
+                        type="button"
+                        onClick={() => handleOpenDayFromGlance(day.dateIso)}
+                        className={`surface-card p-4 text-left flex flex-col justify-between gap-3.5 min-h-[168px] transition-colors cursor-pointer hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] ${
+                          isSelected ? 'border-[var(--text-primary)] bg-[var(--bg-subtle)]' : ''
+                        }`}
+                      >
+                        <div className="space-y-2 w-full">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="font-mono-data text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                              {day.weekday}, {day.shortDate}
+                            </span>
+                            <span className="font-jp text-[11px] text-[var(--text-muted)]">
+                              {formatJapaneseDate(day)}
+                            </span>
+                          </div>
+
+                          <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug">
+                            {day.title}
+                          </div>
+
+                          <div className="space-y-1 text-xs text-[var(--text-secondary)]">
+                            <p className="truncate">{primaryEvent}</p>
+                            <p className="text-[var(--text-muted)] truncate">
+                              Afternoon: {day.freeTimePlan.area}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] w-full">
+                          <span>{getDayCategoryLabel(day.dayType)}</span>
+                          <span className="font-mono-data tabular-nums">
+                            {dayVisited}/{day.freeTimePlan.highlights.length} spots
+                            {noteCount > 0 ? ` · ${noteCount}n` : ''}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          {/* Mobile & Tablet Horizontal Date Rail */}
+          <div className="lg:hidden">
         <div
           role="tablist"
           aria-label="Choose a trip day"
@@ -494,7 +648,8 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0">
                     <p className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
-                      Day {String(selectedDay.dayNumber).padStart(2, '0')} · {selectedDay.weekday}, {selectedDay.shortDate} · Week {selectedDay.week} · {dayCategoryLabel}
+                      Day {String(selectedDay.dayNumber).padStart(2, '0')} · {selectedDay.weekday}, {selectedDay.shortDate}{' '}
+                      <span className="font-jp">· {formatJapaneseDate(selectedDay)}</span> · Week {selectedDay.week} · {dayCategoryLabel}
                     </p>
                     <h2 className="text-xl sm:text-2xl font-semibold text-[var(--text-primary)]">
                       {selectedDay.title}
@@ -801,6 +956,8 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
           )}
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -8,6 +8,21 @@ export interface AssistantImageInput {
   previewUrl?: string;
 }
 
+export type AssistantAudioMimeType =
+  | 'audio/wav'
+  | 'audio/webm'
+  | 'audio/mp4'
+  | 'audio/ogg'
+  | 'audio/mpeg';
+
+export interface AssistantAudioInput {
+  base64: string;
+  mimeType: AssistantAudioMimeType;
+  durationSec?: number;
+}
+
+export type AssistantVoiceIntent = 'ask' | 'interpret_jp';
+
 export type AssistantAction =
   | {
       type: 'add_expense';
@@ -58,6 +73,8 @@ export interface AssistantMessage {
   text: string;
   createdAt: string;
   imagePreviewUrl?: string;
+  audioDurationSec?: number;
+  voiceIntent?: AssistantVoiceIntent;
   actions?: AssistantAction[];
   followUps?: string[];
   model?: string;
@@ -87,6 +104,8 @@ export interface AskTripAssistantParams {
   messages: Array<{ role: 'user' | 'assistant'; text: string }>;
   tripContext: string;
   image?: { base64: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp' };
+  audio?: { base64: string; mimeType: AssistantAudioMimeType };
+  voiceIntent?: AssistantVoiceIntent;
   activeTab?: AppTab;
   mode?: AssistantMode;
 }
@@ -274,6 +293,10 @@ export async function askTripAssistant(
         image: params.image
           ? { base64: params.image.base64, mimeType: params.image.mimeType }
           : undefined,
+        audio: params.audio
+          ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
+          : undefined,
+        voiceIntent: params.voiceIntent,
         activeTab: params.activeTab,
         mode: params.mode ?? 'fast',
         stream: false,
@@ -429,6 +452,10 @@ export async function streamTripAssistant(
         image: params.image
           ? { base64: params.image.base64, mimeType: params.image.mimeType }
           : undefined,
+        audio: params.audio
+          ? { base64: params.audio.base64, mimeType: params.audio.mimeType }
+          : undefined,
+        voiceIntent: params.voiceIntent,
         activeTab: params.activeTab,
         mode: params.mode ?? 'fast',
         stream: true,

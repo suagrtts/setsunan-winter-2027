@@ -32,6 +32,7 @@ export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 export type ThemeMode = 'light' | 'dark';
 export type CohortTag = 'Flights' | 'Meetup' | 'Food' | 'Question' | 'General';
 export type PollOptionKey = 'usj' | 'nara' | 'west-kyoto';
+export type AssistantIntent = 'default' | 'receipt' | 'interpret_jp';
 
 export const JAN24_POLL_KEY = 'sun_jan24_free_day';
 
@@ -363,9 +364,13 @@ interface TripStoreValue {
   closeFlywireDrawer: () => void;
   assistantOpen: boolean;
   assistantPrefill: string | null;
-  openAssistant: (prefillPrompt?: string) => void;
+  assistantIntent: AssistantIntent | null;
+  openAssistant: (prefillPrompt?: string, intent?: AssistantIntent) => void;
   closeAssistant: () => void;
   clearAssistantPrefill: () => void;
+  clearAssistantIntent: () => void;
+  simulatedOsakaDay: string | null;
+  setSimulatedOsakaDay: (dateIso: string | null) => void;
 
   // Day Notes
   dayNotes: DayNoteItem[];
@@ -455,6 +460,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [flywireDrawerOpen, setFlywireDrawerOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantPrefill, setAssistantPrefill] = useState<string | null>(null);
+  const [assistantIntent, setAssistantIntent] = useState<AssistantIntent | null>(null);
+  const [simulatedOsakaDay, setSimulatedOsakaDay] = useState<string | null>(null);
 
   const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
     readJson<boolean>(STORAGE_KEYS.includeUsj, false)
@@ -919,6 +926,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setAuthModalOpen(false);
     setAssistantOpen(false);
     setAssistantPrefill(null);
+    setAssistantIntent(null);
+    setSimulatedOsakaDay(null);
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
@@ -1464,12 +1473,20 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
-  const openAssistant = useCallback((prefillPrompt?: string) => {
-    if (typeof prefillPrompt === 'string' && prefillPrompt.trim()) {
-      setAssistantPrefill(prefillPrompt.trim());
-    }
-    setAssistantOpen(true);
-  }, []);
+  const openAssistant = useCallback(
+    (prefillPrompt?: string, intent?: AssistantIntent) => {
+      if (typeof prefillPrompt === 'string' && prefillPrompt.trim()) {
+        setAssistantPrefill(prefillPrompt.trim());
+      }
+      if (intent) {
+        setAssistantIntent(intent);
+      } else {
+        setAssistantIntent('default');
+      }
+      setAssistantOpen(true);
+    },
+    []
+  );
 
   const closeAssistant = useCallback(() => {
     setAssistantOpen(false);
@@ -1477,6 +1494,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
   const clearAssistantPrefill = useCallback(() => {
     setAssistantPrefill(null);
+  }, []);
+
+  const clearAssistantIntent = useCallback(() => {
+    setAssistantIntent(null);
   }, []);
 
   const value = useMemo<TripStoreValue>(
@@ -1537,9 +1558,13 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       closeFlywireDrawer: () => setFlywireDrawerOpen(false),
       assistantOpen,
       assistantPrefill,
+      assistantIntent,
       openAssistant,
       closeAssistant,
       clearAssistantPrefill,
+      clearAssistantIntent,
+      simulatedOsakaDay,
+      setSimulatedOsakaDay,
       dayNotes,
       addDayNote,
       deleteDayNote,
@@ -1559,6 +1584,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       addDayNote,
       addExpense,
       addPackingItem,
+      assistantIntent,
       assistantOpen,
       assistantPrefill,
       authLoading,
@@ -1566,6 +1592,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       authNotice,
       castPollVote,
       checklist,
+      clearAssistantIntent,
       clearAssistantPrefill,
       closeAssistant,
       cohortLoading,
@@ -1596,6 +1623,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       refreshLiveFx,
       refreshLiveWeather,
       resetPackingItems,
+      simulatedOsakaDay,
       setFxRate,
       setIncludeUsj,
       signInWithMagicLink,

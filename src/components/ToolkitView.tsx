@@ -9,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   IdCard,
+  Languages,
   Layers,
   Mail,
   Maximize2,
@@ -17,6 +18,7 @@ import {
   Search,
   ShoppingBag,
   Smartphone,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -29,6 +31,7 @@ import {
   PROGRAM_INFO,
   type PhraseEntry,
 } from '../data/tripData';
+import { useTripStore } from '../lib/store';
 import { FlashcardDeck } from './toolkit/FlashcardDeck';
 import { useJapaneseSpeech } from './toolkit/useJapaneseSpeech';
 
@@ -124,6 +127,7 @@ function EtiquetteIcon({ index }: { index: number }) {
 }
 
 export function ToolkitView() {
+  const { openAssistant } = useTripStore();
   const prefersReduced = useReducedMotion();
   const speech = useJapaneseSpeech();
 
@@ -133,7 +137,14 @@ export function ToolkitView() {
   const [showAllPhrases, setShowAllPhrases] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [largePhrase, setLargePhrase] = useState<PhraseEntry | null>(null);
+  const [cardFontScale, setCardFontScale] = useState<'normal' | 'large' | 'xlarge'>('large');
+  const [brightScreen, setBrightScreen] = useState(false);
   const [appsExpanded, setAppsExpanded] = useState(false);
+
+  const openLargePhrase = (entry: PhraseEntry) => {
+    setLargePhrase(entry);
+    setCardFontScale('large');
+  };
 
   useEffect(() => {
     if (!largePhrase) return;
@@ -212,13 +223,24 @@ export function ToolkitView() {
         aria-label="Quick Counter Cards for Convenience Stores and Dining"
         className="surface-card p-6 sm:p-7 space-y-4 min-w-0"
       >
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
-            Quick Counter Cards
-          </h2>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            Convenience stores & dining — tap any card to show staff in large text or play audio.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+              Quick Counter Cards
+            </h2>
+            <p className="text-sm text-[var(--text-secondary)] mt-0.5">
+              Convenience stores & dining — tap any card to show staff in large text or play audio.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openAssistant(undefined, 'interpret_jp')}
+            className="btn-secondary !text-xs !px-3.5 shrink-0"
+          >
+            <Languages className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.9} />
+            <span>Listen & Translate Live Japanese (Voice AI)</span>
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -226,7 +248,7 @@ export function ToolkitView() {
             <button
               key={card.id}
               type="button"
-              onClick={() => setLargePhrase(card)}
+              onClick={() => openLargePhrase(card)}
               className="min-h-[84px] p-4 rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-active)] transition-colors text-left flex flex-col justify-between gap-2 cursor-pointer"
             >
               <div className="flex items-start justify-between gap-2">
@@ -490,7 +512,7 @@ export function ToolkitView() {
 
                       <button
                         type="button"
-                        onClick={() => setLargePhrase(entry)}
+                        onClick={() => openLargePhrase(entry)}
                         className="min-h-[44px] min-w-[44px] ml-auto rounded-[8px] hover:bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                         aria-label={`Show large Japanese card for ${entry.english}`}
                         title="Show large text to staff"
@@ -848,13 +870,28 @@ export function ToolkitView() {
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
               className="surface-modal w-full max-w-xl p-6 sm:p-8 space-y-5"
+              style={
+                brightScreen
+                  ? {
+                      backgroundColor: '#ffffff',
+                      color: '#141413',
+                      borderColor: 'rgb(0 0 0 / 0.14)',
+                    }
+                  : undefined
+              }
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <span className="text-xs text-[var(--text-muted)] font-medium">
+                  <span
+                    className="text-xs font-medium"
+                    style={brightScreen ? { color: '#575752' } : { color: 'var(--text-muted)' }}
+                  >
                     {PHRASE_CATEGORY_LABELS[largePhrase.category]}
                   </span>
-                  <p className="text-sm font-medium text-[var(--text-secondary)] mt-1">
+                  <p
+                    className="text-sm font-medium mt-1"
+                    style={brightScreen ? { color: '#3b3b37' } : { color: 'var(--text-secondary)' }}
+                  >
                     {largePhrase.english}
                   </p>
                 </div>
@@ -862,20 +899,142 @@ export function ToolkitView() {
                   type="button"
                   onClick={() => setLargePhrase(null)}
                   aria-label="Close large phrase card"
-                  className="min-h-[44px] min-w-[44px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer shrink-0"
+                  className="min-h-[44px] min-w-[44px] rounded-[8px] border flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                  style={
+                    brightScreen
+                      ? {
+                          backgroundColor: '#f3f3ef',
+                          borderColor: 'rgb(0 0 0 / 0.12)',
+                          color: '#141413',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-subtle)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--text-primary)',
+                        }
+                  }
                 >
                   <X className="w-5 h-5" strokeWidth={1.9} />
                 </button>
               </div>
 
-              <div className="surface-subtle p-6 text-center space-y-3">
-                <p className="font-jp text-3xl sm:text-4xl font-semibold text-[var(--text-primary)] leading-snug break-words">
+              {/* Display Controls: A- / A+ Font Size + Bright Screen Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCardFontScale((s) =>
+                        s === 'xlarge' ? 'large' : s === 'large' ? 'normal' : 'normal'
+                      )
+                    }
+                    disabled={cardFontScale === 'normal'}
+                    aria-label="Decrease Japanese text size"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] border text-xs font-semibold cursor-pointer disabled:opacity-40 transition-colors"
+                    style={
+                      brightScreen
+                        ? {
+                            backgroundColor: '#f3f3ef',
+                            borderColor: 'rgb(0 0 0 / 0.12)',
+                            color: '#141413',
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-default)',
+                            color: 'var(--text-primary)',
+                          }
+                    }
+                  >
+                    A-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCardFontScale((s) =>
+                        s === 'normal' ? 'large' : s === 'large' ? 'xlarge' : 'xlarge'
+                      )
+                    }
+                    disabled={cardFontScale === 'xlarge'}
+                    aria-label="Increase Japanese text size"
+                    className="min-h-[44px] min-w-[44px] px-3 rounded-[8px] border text-xs font-semibold cursor-pointer disabled:opacity-40 transition-colors"
+                    style={
+                      brightScreen
+                        ? {
+                            backgroundColor: '#f3f3ef',
+                            borderColor: 'rgb(0 0 0 / 0.12)',
+                            color: '#141413',
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-default)',
+                            color: 'var(--text-primary)',
+                          }
+                    }
+                  >
+                    A+
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setBrightScreen((b) => !b)}
+                  aria-pressed={brightScreen}
+                  className="min-h-[44px] px-3.5 rounded-[8px] border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  style={
+                    brightScreen
+                      ? {
+                          backgroundColor: '#141413',
+                          borderColor: '#141413',
+                          color: '#ffffff',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-subtle)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--text-primary)',
+                        }
+                  }
+                >
+                  <Sun className="w-3.5 h-3.5" strokeWidth={1.9} />
+                  <span>Bright Screen</span>
+                </button>
+              </div>
+
+              <div
+                className="rounded-[12px] border p-6 text-center space-y-3"
+                style={
+                  brightScreen
+                    ? {
+                        backgroundColor: '#fafaf8',
+                        borderColor: 'rgb(0 0 0 / 0.10)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                      }
+                }
+              >
+                <p
+                  className={`font-jp font-semibold leading-snug break-words ${
+                    cardFontScale === 'xlarge'
+                      ? 'text-4xl sm:text-5xl'
+                      : cardFontScale === 'large'
+                        ? 'text-3xl sm:text-4xl'
+                        : 'text-2xl sm:text-3xl'
+                  }`}
+                  style={brightScreen ? { color: '#141413' } : { color: 'var(--text-primary)' }}
+                >
                   {largePhrase.japanese}
                 </p>
-                <p className="font-jp text-base text-[var(--text-secondary)]">
+                <p
+                  className="font-jp text-base"
+                  style={brightScreen ? { color: '#454540' } : { color: 'var(--text-secondary)' }}
+                >
                   {largePhrase.kana}
                 </p>
-                <p className="text-sm text-[var(--text-muted)]">
+                <p
+                  className="text-sm"
+                  style={brightScreen ? { color: '#575752' } : { color: 'var(--text-muted)' }}
+                >
                   {largePhrase.romaji}
                 </p>
               </div>
@@ -884,7 +1043,15 @@ export function ToolkitView() {
                 <button
                   type="button"
                   onClick={() => speech.speak(largePhrase.id, largePhrase.japanese, 0.9)}
-                  className="btn-primary"
+                  className="min-h-[44px] px-4 rounded-[10px] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  style={
+                    brightScreen
+                      ? { backgroundColor: '#141413', color: '#ffffff' }
+                      : {
+                          backgroundColor: 'var(--ink-solid-bg)',
+                          color: 'var(--ink-solid-fg)',
+                        }
+                  }
                 >
                   <Volume2 className="w-4 h-4" strokeWidth={1.9} />
                   <span>
@@ -894,7 +1061,20 @@ export function ToolkitView() {
                 <button
                   type="button"
                   onClick={() => setLargePhrase(null)}
-                  className="btn-secondary"
+                  className="min-h-[44px] px-4 rounded-[10px] border text-sm font-medium cursor-pointer transition-colors"
+                  style={
+                    brightScreen
+                      ? {
+                          backgroundColor: '#ffffff',
+                          borderColor: 'rgb(0 0 0 / 0.16)',
+                          color: '#141413',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--text-primary)',
+                        }
+                  }
                 >
                   Done
                 </button>

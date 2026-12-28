@@ -110,10 +110,18 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
 
   const shouldReduceMotion = useReducedMotion();
   const [now, setNow] = useState<Date>(() => new Date());
+  const [isScrolled, setIsScrolled] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   // Global Cmd+J / Ctrl+J shortcut for Trip Assistant
@@ -318,8 +326,14 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
           </div>
         )}
 
-        {/* Quiet, Borderless-Readout Sticky Header */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
+        {/* Scroll-Aware Frosted Top Bar */}
+        <header
+          className={`sticky top-0 z-30 border-b backdrop-blur-md transition-[border-color,background-color] duration-200 ${
+            isScrolled
+              ? 'border-[var(--border-default)] bg-[var(--bg-canvas)]/88'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)]/82'
+          }`}
+        >
           <div className="max-w-[1080px] mx-auto px-4 sm:px-6 lg:px-10 h-14 sm:h-16 flex items-center justify-between gap-3">
             {/* Mobile Brand */}
             <button

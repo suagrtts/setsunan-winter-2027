@@ -8,8 +8,16 @@ const MAX_MESSAGES = 14;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_CONTEXT_CHARS = 18000;
 const MAX_IMAGE_BASE64_BYTES = 4 * 1024 * 1024; // 4 MB base64 string cap
+const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024; // 6 MB base64 string cap (~45s 16kHz mono WAV)
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/wav',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/mpeg',
+]);
 const VALID_TABS = new Set([
   'overview',
   'itinerary',
@@ -58,12 +66,27 @@ interface IncomingImage {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
 }
 
+type AllowedAudioMime =
+  | 'audio/wav'
+  | 'audio/webm'
+  | 'audio/mp4'
+  | 'audio/ogg'
+  | 'audio/mpeg';
+
+interface IncomingAudio {
+  base64: string;
+  mimeType: AllowedAudioMime;
+}
+
 type AssistantMode = 'fast' | 'detailed';
+type VoiceIntent = 'ask' | 'interpret_jp';
 
 interface TripAssistantRequest {
   messages: IncomingMessage[];
   tripContext: string;
   image?: IncomingImage;
+  audio?: IncomingAudio;
+  voiceIntent?: VoiceIntent;
   activeTab?: string;
   mode?: AssistantMode;
   stream?: boolean;
@@ -144,7 +167,9 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
 function buildSystemInstruction(
   tripContext: string,
   activeTab?: string,
-  mode: AssistantMode = 'fast'
+  mode: AssistantMode = 'fast',
+  hasAudio = false,
+  voiceIntent: VoiceIntent = 'ask'
 ): string {
   const safeTab =
     activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
@@ -152,6 +177,27 @@ function buildSystemInstruction(
     mode === 'detailed'
       ? 'Give a thorough, well-structured Markdown reply (bullet lists, bold key steps, or compact tables when comparing options) with practical Osaka tips.'
       : 'Keep replies crisp, scannable, and under ~220 words (bullet points and bold key steps) unless the student asks for a longer plan.';
+
+  const voiceRules: string[] = [];
+  if (hasAudio && voiceIntent === 'interpret_jp') {
+    voiceRules.push(
+      'LIVE OSAKA JAPANESE INTERPRETER MODE (AUDIO ATTACHED):',
+      '- Listen carefully to the Japanese speech in the attached audio clip (could be a train station attendant, bus driver, restaurant server, conbini cashier, or dorm staff, including Osaka-ben).',
+      '- Format your Markdown reply cleanly with:',
+      '  1. **What they said:** Exact Japanese transcription + Romaji on the next line.',
+      '  2. **Meaning in English:** Crystal-clear plain-English explanation of what they are telling or asking the student (including any numbers, yen + PHP prices, platform/bus stop numbers, or yes/no questions).',
+      '  3. **Suggested replies:** 1–2 short, polite, natural Japanese responses (Japanese + Romaji + English meaning) the student can say back or show on screen.',
+      `- IMPORTANT: Also include those 1–2 suggested Japanese replies as \`speak_japanese\` objects inside ${META_START_MARKER} so the student can immediately tap "Listen in Japanese" to play them aloud!`,
+      '- If the audio is silent, noisy, or unclear, say so gently and suggest moving closer or recording again.'
+    );
+  } else if (hasAudio) {
+    voiceRules.push(
+      'VOICE QUESTION MODE (AUDIO ATTACHED):',
+      '- Listen to the student speaking in the attached audio clip. Understand English, Tagalog/Taglish, Bisaya/Cebuano, or Japanese naturally.',
+      '- Start with a brief 1-line **Heard:** recap of their question only if helpful for clarity, then answer concisely in plain English grounded strictly in <trip_context>, with JPY + PHP conversions and relevant actions/followUps.',
+      '- If the audio is silent or unintelligible, politely let them know and invite them to try again.'
+    );
+  }
 
   return [
     "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
@@ -161,6 +207,8 @@ function buildSystemInstruction(
     `2. Write in warm, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. ${lengthRule}`,
     '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
     '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
+    ...(voiceRules.length > 0 ? ['', ...voiceRules] : []),
+    '',
     '5. OUTPUT FORMAT (IMPORTANT):',
     '   - First, stream your full, natural Markdown answer directly as plain Markdown (DO NOT wrap the reply in JSON or code fences).',
     `   - Then, on a brand-new final line after your reply, ALWAYS append a single compact metadata line using these exact delimiters:`,
@@ -582,16 +630,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
-  if (
-    !payload ||
-    !Array.isArray(payload.messages) ||
-    payload.messages.length === 0
-  ) {
+  if (!payload || !Array.isArray(payload.messages)) {
     return jsonResponse(
       {
         ok: false,
         code: 'BAD_REQUEST',
-        error: 'At least one message is required.',
+        error: 'Messages array is required.',
       },
       400
     );
@@ -608,12 +652,61 @@ Deno.serve(async (req: Request): Promise<Response> => {
     );
   }
 
+  let validatedAudio: IncomingAudio | undefined;
+  if (payload.audio) {
+    const rawAudioBase64 =
+      typeof payload.audio.base64 === 'string'
+        ? payload.audio.base64.replace(/^data:[^;]+;base64,/, '').trim()
+        : '';
+    const rawAudioMime =
+      typeof payload.audio.mimeType === 'string'
+        ? payload.audio.mimeType.split(';')[0].trim().toLowerCase()
+        : '';
+
+    if (!ALLOWED_AUDIO_MIMES.has(rawAudioMime)) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error:
+            'Unsupported audio format. Use WAV, WebM, MP4, OGG, or MPEG audio.',
+        },
+        400
+      );
+    }
+    if (!rawAudioBase64 || rawAudioBase64.length > MAX_AUDIO_BASE64_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error: 'Audio clip is empty or exceeds the 6MB limit.',
+        },
+        400
+      );
+    }
+    validatedAudio = {
+      base64: rawAudioBase64,
+      mimeType: rawAudioMime as AllowedAudioMime,
+    };
+  }
+
+  const voiceIntent: VoiceIntent =
+    payload.voiceIntent === 'interpret_jp' ? 'interpret_jp' : 'ask';
+
   const normalizedMessages: IncomingMessage[] = [];
-  for (const msg of payload.messages) {
+  for (let idx = 0; idx < payload.messages.length; idx += 1) {
+    const msg = payload.messages[idx];
     if (!msg || typeof msg !== 'object') continue;
     const role = msg.role === 'assistant' ? 'assistant' : 'user';
     const text = typeof msg.text === 'string' ? msg.text.trim() : '';
-    if (!text) continue;
+    const isLastIncoming = idx === payload.messages.length - 1;
+    if (!text) {
+      // Allow empty/placeholder text on the final user turn when audio is attached
+      if (isLastIncoming && role === 'user' && validatedAudio) {
+        normalizedMessages.push({ role: 'user', text: '' });
+      }
+      continue;
+    }
     if (text.length > MAX_MESSAGE_CHARS) {
       return jsonResponse(
         {
@@ -627,12 +720,21 @@ Deno.serve(async (req: Request): Promise<Response> => {
     normalizedMessages.push({ role, text });
   }
 
+  // If audio was attached with empty messages array or trailing assistant turn, append a user turn cleanly
+  if (
+    validatedAudio &&
+    (normalizedMessages.length === 0 ||
+      normalizedMessages[normalizedMessages.length - 1].role !== 'user')
+  ) {
+    normalizedMessages.push({ role: 'user', text: '' });
+  }
+
   if (normalizedMessages.length === 0) {
     return jsonResponse(
       {
         ok: false,
         code: 'BAD_REQUEST',
-        error: 'Message text cannot be empty.',
+        error: 'Message text or audio is required.',
       },
       400
     );
@@ -705,13 +807,49 @@ Deno.serve(async (req: Request): Promise<Response> => {
           data: string;
           mime_type: 'image/jpeg' | 'image/png' | 'image/webp';
         }
-    > = [{ type: 'text', text: msg.text }];
+      | {
+          type: 'audio';
+          data: string;
+          mime_type:
+            | 'audio/wav'
+            | 'audio/webm'
+            | 'audio/ogg'
+            | 'audio/mpeg'
+            | 'audio/mp4'
+            | 'audio/m4a';
+        }
+    > = [];
+
+    const effectiveText =
+      msg.text ||
+      (isLatestUserTurn && validatedAudio
+        ? voiceIntent === 'interpret_jp'
+          ? 'Please transcribe and translate this Japanese audio, and suggest 1–2 polite Japanese replies.'
+          : 'Please listen to my voice question in the attached audio and answer using my Osaka trip details.'
+        : '');
+
+    if (effectiveText) {
+      content.push({ type: 'text', text: effectiveText });
+    }
 
     if (isLatestUserTurn && validatedImage) {
       content.push({
         type: 'image',
         data: validatedImage.base64,
         mime_type: validatedImage.mimeType,
+      });
+    }
+
+    if (isLatestUserTurn && validatedAudio) {
+      // Map audio/mp4 to audio/m4a if needed, preserving exact Interactions API audio MIME types
+      const geminiAudioMime =
+        validatedAudio.mimeType === 'audio/mp4'
+          ? 'audio/m4a'
+          : validatedAudio.mimeType;
+      content.push({
+        type: 'audio',
+        data: validatedAudio.base64,
+        mime_type: geminiAudioMime,
       });
     }
 
@@ -731,7 +869,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const systemInstruction = buildSystemInstruction(
     tripContext,
     payload.activeTab,
-    mode
+    mode,
+    Boolean(validatedAudio),
+    voiceIntent
   );
   const ai = new GoogleGenAI({ apiKey });
 
