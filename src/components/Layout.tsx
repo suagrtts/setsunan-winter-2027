@@ -6,6 +6,7 @@ import {
   Languages,
   LogOut,
   Luggage,
+  MessageSquare,
   Moon,
   Search,
   Sun,
@@ -95,6 +96,9 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     syncStatus,
     openAuthModal,
     openCommandPalette,
+    assistantOpen,
+    openAssistant,
+    closeAssistant,
     signOut,
     theme,
     toggleTheme,
@@ -109,6 +113,22 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Global Cmd+J / Ctrl+J shortcut for Trip Assistant
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        if (assistantOpen) {
+          closeAssistant();
+        } else {
+          openAssistant();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [assistantOpen, closeAssistant, openAssistant]);
 
   const remainingDeadlines = useMemo(
     () => checklist.filter((c) => !c.isDone).length,
@@ -349,6 +369,19 @@ export function Layout({ activeTab, onSelectTab, children }: LayoutProps) {
                 <span className="hidden md:inline">Search</span>
                 <kbd className="hidden md:inline font-mono-data text-[10.5px] text-[var(--text-muted)]">
                   ⌘K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAssistant()}
+                aria-label="Open Trip Assistant (Cmd+J)"
+                className="min-h-[44px] min-w-[44px] sm:px-3 shrink-0 whitespace-nowrap inline-flex items-center justify-center gap-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                <span className="hidden sm:inline">Ask AI</span>
+                <kbd className="hidden lg:inline font-mono-data text-[10.5px] text-[var(--text-muted)]">
+                  ⌘J
                 </kbd>
               </button>
 

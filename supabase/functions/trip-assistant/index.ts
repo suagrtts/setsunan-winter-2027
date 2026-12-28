@@ -1,0 +1,694 @@
+import { GoogleGenAI } from '@google/genai';
+import { createClient } from '@supabase/supabase-js';
+
+const MODEL_ID = 'gemini-helium';
+const MAX_MESSAGES = 14;
+const MAX_MESSAGE_CHARS = 4000;
+const MAX_CONTEXT_CHARS = 18000;
+const MAX_IMAGE_BASE64_BYTES = 4 * 1024 * 1024; // 4 MB base64 string cap
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const VALID_TABS = new Set([
+  'overview',
+  'itinerary',
+  'transit',
+  'budget',
+  'packing',
+  'toolkit',
+]);
+const VALID_EXPENSE_CATEGORIES = new Set([
+  'Program & Docs',
+  'Flights & Insurance',
+  'Transit',
+  'Food & Meals',
+  'Connectivity',
+  'Sightseeing & Shopping',
+]);
+const VALID_PAYMENT_METHODS = new Set([
+  'Cash',
+  'ICOCA',
+  'Card',
+  'GCash / GoTyme',
+]);
+const VALID_PACKING_CATEGORIES = new Set([
+  'Documents',
+  'Winter Layering',
+  'Tech & Power',
+  'Toiletries & Meds',
+  'Extras',
+]);
+const VALID_PACKING_BAGS = new Set(['carry-on', 'check-in', 'worn']);
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+interface IncomingMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+interface IncomingImage {
+  base64: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
+interface TripAssistantRequest {
+  messages: IncomingMessage[];
+  tripContext: string;
+  image?: IncomingImage;
+  activeTab?: string;
+}
+
+type AssistantAction =
+  | {
+      type: 'add_expense';
+      label: string;
+      title: string;
+      amountJpy: number;
+      category:
+        | 'Program & Docs'
+        | 'Flights & Insurance'
+        | 'Transit'
+        | 'Food & Meals'
+        | 'Connectivity'
+        | 'Sightseeing & Shopping';
+      paymentMethod: 'Cash' | 'ICOCA' | 'Card' | 'GCash / GoTyme';
+      spentDate?: string;
+      notes?: string;
+    }
+  | {
+      type: 'add_day_note';
+      label: string;
+      tripDay: string;
+      title: string;
+      timeSlot?: string;
+      location?: string;
+      notes?: string;
+    }
+  | {
+      type: 'add_packing_item';
+      label: string;
+      title: string;
+      category:
+        | 'Documents'
+        | 'Winter Layering'
+        | 'Tech & Power'
+        | 'Toiletries & Meds'
+        | 'Extras';
+      weightG: number;
+      bag: 'carry-on' | 'check-in' | 'worn';
+      isEssential?: boolean;
+      note?: string;
+    }
+  | {
+      type: 'navigate';
+      label: string;
+      tab:
+        | 'overview'
+        | 'itinerary'
+        | 'transit'
+        | 'budget'
+        | 'packing'
+        | 'toolkit';
+      dayId?: string;
+    }
+  | {
+      type: 'speak_japanese';
+      label: string;
+      japanese: string;
+      romaji: string;
+      english: string;
+    };
+
+const RESPONSE_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: {
+      type: 'string',
+      description:
+        'Concise, scannable Markdown answer in plain everyday student English. Never use sparkle emojis.',
+    },
+    actions: {
+      type: 'array',
+      description:
+        '0 to 3 directly useful one-tap actions for the student app. Leave empty when no action is needed.',
+      items: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: [
+              'add_expense',
+              'add_day_note',
+              'add_packing_item',
+              'navigate',
+              'speak_japanese',
+            ],
+          },
+          label: {
+            type: 'string',
+            description: 'Short button label, e.g. "Log ¥1,450 · Ichiran Ramen".',
+          },
+          title: { type: 'string' },
+          amountJpy: { type: 'number' },
+          category: { type: 'string' },
+          paymentMethod: { type: 'string' },
+          spentDate: { type: 'string' },
+          tripDay: { type: 'string' },
+          timeSlot: { type: 'string' },
+          location: { type: 'string' },
+          notes: { type: 'string' },
+          weightG: { type: 'integer' },
+          bag: { type: 'string' },
+          isEssential: { type: 'boolean' },
+          note: { type: 'string' },
+          tab: { type: 'string' },
+          dayId: { type: 'string' },
+          japanese: { type: 'string' },
+          romaji: { type: 'string' },
+          english: { type: 'string' },
+        },
+        required: ['type', 'label'],
+      },
+    },
+    followUps: {
+      type: 'array',
+      description: '2 short natural follow-up questions the student may ask next.',
+      items: { type: 'string' },
+    },
+  },
+  required: ['reply', 'actions', 'followUps'],
+};
+
+function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function buildSystemInstruction(tripContext: string, activeTab?: string): string {
+  const safeTab =
+    activeTab && VALID_TABS.has(activeTab) ? activeTab : 'overview';
+
+  return [
+    "You are Kansai '27 Assistant, a practical Osaka study-abroad companion for the 12 CIT-U students attending the Setsunan University Winter Program 2027 (Jan 17–29, 2027).",
+    '',
+    'CORE RULES:',
+    '1. Ground every trip fact strictly in the <trip_context> block below (live deadlines, flights, dorm address, Setsunan campus route, 13-day schedule, live weather, budget & expenses, exchange rate, packing list, group poll, and phrases). Never invent fake train lines, bus stops, prices, or deadlines.',
+    '2. Write in warm, clear, plain everyday student English. Avoid corporate/AI jargon and never use sparkle emojis. Keep answers concise, scannable, and directly actionable (short paragraphs or bullet points).',
+    '3. Whenever mentioning Japanese Yen (¥) prices, also show the Philippine Peso (₱) equivalent using the live exchange rate in <trip_context>.',
+    '4. When the student uploads a photo (menu, train board, receipt, washing machine, convenience store label, or medicine box): translate the key items clearly, show JPY + PHP prices when visible, flag pork/gelatin/allergens on food items, or explain exact button labels step by step.',
+    '5. Output valid JSON matching the schema with `reply`, `actions` (0 to 3 items), and `followUps` (2 short prompts).',
+    '6. Only include an item in `actions` when it directly helps the student act right now:',
+    '   - `add_expense`: requires `label`, `title`, `amountJpy` (>0), `category` (one of: "Program & Docs", "Flights & Insurance", "Transit", "Food & Meals", "Connectivity", "Sightseeing & Shopping"), `paymentMethod` (one of: "Cash", "ICOCA", "Card", "GCash / GoTyme"), optional `spentDate` (YYYY-MM-DD), optional `notes`.',
+    '   - `add_day_note`: requires `label`, `tripDay` (YYYY-MM-DD between 2027-01-17 and 2027-01-29), `title`, optional `timeSlot`, `location`, `notes`.',
+    '   - `add_packing_item`: requires `label`, `title`, `category` (one of: "Documents", "Winter Layering", "Tech & Power", "Toiletries & Meds", "Extras"), `weightG` (integer grams >= 0), `bag` (one of: "carry-on", "check-in", "worn"), optional `isEssential`, optional `note`.',
+    '   - `navigate`: requires `label`, `tab` (one of: "overview", "itinerary", "transit", "budget", "packing", "toolkit"), optional `dayId` (YYYY-MM-DD between 2027-01-17 and 2027-01-29 when jumping to a schedule day).',
+    '   - `speak_japanese`: requires `label`, `japanese` (kanji/kana), `romaji`, `english`.',
+    '',
+    `Current screen tab: ${safeTab}`,
+    '',
+    '<trip_context>',
+    tripContext,
+    '</trip_context>',
+  ].join('\n');
+}
+
+function sanitizeActions(raw: unknown): AssistantAction[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: AssistantAction[] = [];
+
+  for (const item of raw) {
+    if (cleaned.length >= 3) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const type = typeof obj.type === 'string' ? obj.type : '';
+    const label =
+      typeof obj.label === 'string' ? obj.label.trim().slice(0, 80) : '';
+    if (!label) continue;
+
+    if (type === 'add_expense') {
+      const title =
+        typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+      const amountJpy = Number(obj.amountJpy);
+      if (!title || !Number.isFinite(amountJpy) || amountJpy <= 0) continue;
+      const category =
+        typeof obj.category === 'string' &&
+        VALID_EXPENSE_CATEGORIES.has(obj.category)
+          ? (obj.category as Extract<
+              AssistantAction,
+              { type: 'add_expense' }
+            >['category'])
+          : 'Food & Meals';
+      const paymentMethod =
+        typeof obj.paymentMethod === 'string' &&
+        VALID_PAYMENT_METHODS.has(obj.paymentMethod)
+          ? (obj.paymentMethod as Extract<
+              AssistantAction,
+              { type: 'add_expense' }
+            >['paymentMethod'])
+          : 'Cash';
+      cleaned.push({
+        type: 'add_expense',
+        label,
+        title,
+        amountJpy: Math.round(amountJpy * 100) / 100,
+        category,
+        paymentMethod,
+        spentDate:
+          typeof obj.spentDate === 'string' && obj.spentDate.trim()
+            ? obj.spentDate.trim().slice(0, 20)
+            : undefined,
+        notes:
+          typeof obj.notes === 'string' && obj.notes.trim()
+            ? obj.notes.trim().slice(0, 240)
+            : undefined,
+      });
+    } else if (type === 'add_day_note') {
+      const title =
+        typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+      const tripDay =
+        typeof obj.tripDay === 'string' &&
+        /^2027-01-(1[7-9]|2[0-9])$/.test(obj.tripDay.trim())
+          ? obj.tripDay.trim()
+          : '';
+      if (!title || !tripDay) continue;
+      cleaned.push({
+        type: 'add_day_note',
+        label,
+        tripDay,
+        title,
+        timeSlot:
+          typeof obj.timeSlot === 'string' && obj.timeSlot.trim()
+            ? obj.timeSlot.trim().slice(0, 40)
+            : undefined,
+        location:
+          typeof obj.location === 'string' && obj.location.trim()
+            ? obj.location.trim().slice(0, 120)
+            : undefined,
+        notes:
+          typeof obj.notes === 'string' && obj.notes.trim()
+            ? obj.notes.trim().slice(0, 300)
+            : undefined,
+      });
+    } else if (type === 'add_packing_item') {
+      const title =
+        typeof obj.title === 'string' ? obj.title.trim().slice(0, 120) : '';
+      if (!title) continue;
+      const category =
+        typeof obj.category === 'string' &&
+        VALID_PACKING_CATEGORIES.has(obj.category)
+          ? (obj.category as Extract<
+              AssistantAction,
+              { type: 'add_packing_item' }
+            >['category'])
+          : 'Extras';
+      const bag =
+        typeof obj.bag === 'string' && VALID_PACKING_BAGS.has(obj.bag)
+          ? (obj.bag as Extract<
+              AssistantAction,
+              { type: 'add_packing_item' }
+            >['bag'])
+          : 'carry-on';
+      const rawWeight = Number(obj.weightG);
+      const weightG =
+        Number.isFinite(rawWeight) && rawWeight >= 0 && rawWeight <= 25000
+          ? Math.round(rawWeight)
+          : 100;
+      cleaned.push({
+        type: 'add_packing_item',
+        label,
+        title,
+        category,
+        weightG,
+        bag,
+        isEssential:
+          typeof obj.isEssential === 'boolean' ? obj.isEssential : undefined,
+        note:
+          typeof obj.note === 'string' && obj.note.trim()
+            ? obj.note.trim().slice(0, 160)
+            : undefined,
+      });
+    } else if (type === 'navigate') {
+      const tab =
+        typeof obj.tab === 'string' && VALID_TABS.has(obj.tab)
+          ? (obj.tab as Extract<AssistantAction, { type: 'navigate' }>['tab'])
+          : null;
+      if (!tab) continue;
+      const dayId =
+        typeof obj.dayId === 'string' &&
+        /^2027-01-(1[7-9]|2[0-9])$/.test(obj.dayId.trim())
+          ? obj.dayId.trim()
+          : undefined;
+      cleaned.push({ type: 'navigate', label, tab, dayId });
+    } else if (type === 'speak_japanese') {
+      const japanese =
+        typeof obj.japanese === 'string'
+          ? obj.japanese.trim().slice(0, 200)
+          : '';
+      const romaji =
+        typeof obj.romaji === 'string' ? obj.romaji.trim().slice(0, 240) : '';
+      const english =
+        typeof obj.english === 'string' ? obj.english.trim().slice(0, 200) : '';
+      if (!japanese) continue;
+      cleaned.push({
+        type: 'speak_japanese',
+        label,
+        japanese,
+        romaji,
+        english,
+      });
+    }
+  }
+
+  return cleaned;
+}
+
+function sanitizeFollowUps(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim().slice(0, 120))
+    .slice(0, 3);
+}
+
+function parseAssistantOutput(rawText: string): {
+  reply: string;
+  actions: AssistantAction[];
+  followUps: string[];
+} {
+  const trimmed = rawText.trim();
+  const withoutFences = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    const parsed = JSON.parse(withoutFences) as Record<string, unknown>;
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : trimmed;
+    return {
+      reply,
+      actions: sanitizeActions(parsed.actions),
+      followUps: sanitizeFollowUps(parsed.followUps),
+    };
+  } catch {
+    return {
+      reply: trimmed || 'Sorry, I could not generate a reply. Please try again.',
+      actions: [],
+      followUps: [],
+    };
+  }
+}
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: CORS_HEADERS });
+  }
+
+  if (req.method !== 'POST') {
+    return jsonResponse(
+      { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Use POST.' },
+      405
+    );
+  }
+
+  // 1. Verify authenticated Supabase user + group membership
+  const authHeader = req.headers.get('Authorization')?.trim() ?? '';
+  if (!authHeader.toLowerCase().startsWith('bearer ')) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        error: 'Sign in with your student account to use Trip Assistant.',
+      },
+      401
+    );
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim() ?? '';
+  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')?.trim() ?? '';
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'SERVER_MISCONFIGURED',
+        error: 'Supabase environment variables are unavailable in Edge Runtime.',
+      },
+      500
+    );
+  }
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        error: 'Invalid or expired session. Please sign in again.',
+      },
+      401
+    );
+  }
+
+  const { data: isMember, error: memberError } = await supabase.rpc(
+    'w27_is_group_member'
+  );
+  if (memberError || isMember !== true) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'UNAUTHORIZED',
+        error:
+          'Trip Assistant is restricted to verified Setsunan Winter 2027 students.',
+      },
+      403
+    );
+  }
+
+  // 2. Guard Gemini API key (HTTP 200 so supabase.functions.invoke exposes structured `code`)
+  const apiKey = Deno.env.get('GEMINI_API_KEY')?.trim() ?? '';
+  if (!apiKey) {
+    return jsonResponse({
+      ok: false,
+      code: 'MISSING_GEMINI_KEY',
+      error:
+        'GEMINI_API_KEY is not configured yet in Supabase Edge Function Secrets.',
+    });
+  }
+
+  // 3. Parse and validate request body
+  let payload: TripAssistantRequest;
+  try {
+    payload = (await req.json()) as TripAssistantRequest;
+  } catch {
+    return jsonResponse(
+      { ok: false, code: 'BAD_REQUEST', error: 'Invalid JSON request body.' },
+      400
+    );
+  }
+
+  if (
+    !payload ||
+    !Array.isArray(payload.messages) ||
+    payload.messages.length === 0
+  ) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'At least one message is required.',
+      },
+      400
+    );
+  }
+
+  if (payload.messages.length > MAX_MESSAGES) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: `Too many messages (max ${MAX_MESSAGES} turns per request).`,
+      },
+      400
+    );
+  }
+
+  const normalizedMessages: IncomingMessage[] = [];
+  for (const msg of payload.messages) {
+    if (!msg || typeof msg !== 'object') continue;
+    const role = msg.role === 'assistant' ? 'assistant' : 'user';
+    const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+    if (!text) continue;
+    if (text.length > MAX_MESSAGE_CHARS) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error: `Message exceeds ${MAX_MESSAGE_CHARS} characters.`,
+        },
+        400
+      );
+    }
+    normalizedMessages.push({ role, text });
+  }
+
+  if (normalizedMessages.length === 0) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'Message text cannot be empty.',
+      },
+      400
+    );
+  }
+
+  // Ensure the final turn belongs to the user
+  if (normalizedMessages[normalizedMessages.length - 1].role !== 'user') {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'BAD_REQUEST',
+        error: 'The latest message must be from the user.',
+      },
+      400
+    );
+  }
+
+  const tripContext =
+    typeof payload.tripContext === 'string'
+      ? payload.tripContext.slice(0, MAX_CONTEXT_CHARS)
+      : '';
+
+  let validatedImage: IncomingImage | undefined;
+  if (payload.image) {
+    const rawBase64 =
+      typeof payload.image.base64 === 'string'
+        ? payload.image.base64.replace(/^data:[^;]+;base64,/, '').trim()
+        : '';
+    const mimeType = payload.image.mimeType;
+
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error: 'Unsupported image format. Use JPEG, PNG, or WebP.',
+        },
+        400
+      );
+    }
+    if (!rawBase64 || rawBase64.length > MAX_IMAGE_BASE64_BYTES) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'BAD_REQUEST',
+          error: 'Image is empty or exceeds the 4MB limit.',
+        },
+        400
+      );
+    }
+    validatedImage = { base64: rawBase64, mimeType };
+  }
+
+  // 4. Build stateless Interactions API input steps (store: false for student privacy)
+  // Keep up to the last 12 turns for token efficiency.
+  const recentMessages = normalizedMessages.slice(-12);
+  const lastIndex = recentMessages.length - 1;
+
+  const inputSteps = recentMessages.map((msg, idx) => {
+    const isLatestUserTurn = idx === lastIndex && msg.role === 'user';
+    if (msg.role === 'assistant') {
+      return {
+        type: 'model_output' as const,
+        content: [{ type: 'text' as const, text: msg.text }],
+      };
+    }
+
+    const content: Array<
+      | { type: 'text'; text: string }
+      | {
+          type: 'image';
+          data: string;
+          mime_type: 'image/jpeg' | 'image/png' | 'image/webp';
+        }
+    > = [{ type: 'text', text: msg.text }];
+
+    if (isLatestUserTurn && validatedImage) {
+      content.push({
+        type: 'image',
+        data: validatedImage.base64,
+        mime_type: validatedImage.mimeType,
+      });
+    }
+
+    return {
+      type: 'user_input' as const,
+      content,
+    };
+  });
+
+  // 5. Invoke Gemini Helium via @google/genai Interactions API (default v1)
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.create({
+      model: MODEL_ID,
+      store: false,
+      system_instruction: buildSystemInstruction(
+        tripContext,
+        payload.activeTab
+      ),
+      input: inputSteps,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: RESPONSE_JSON_SCHEMA,
+      },
+      generation_config: {
+        max_output_tokens: 1400,
+      },
+    });
+
+    const rawText = interaction.output_text ?? '';
+    const parsed = parseAssistantOutput(rawText);
+
+    return jsonResponse({
+      ok: true,
+      reply: parsed.reply,
+      actions: parsed.actions,
+      followUps: parsed.followUps,
+      model: MODEL_ID,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Gemini request failed unexpectedly.';
+    console.error('[trip-assistant] Gemini error:', message);
+    return jsonResponse({
+      ok: false,
+      code: 'ERROR',
+      error:
+        'Could not reach Gemini right now. Please try again in a moment.',
+    });
+  }
+});

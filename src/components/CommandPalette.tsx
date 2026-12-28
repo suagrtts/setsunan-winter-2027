@@ -5,6 +5,7 @@ import {
   Languages,
   LogOut,
   MapPin,
+  MessageSquare,
   Moon,
   Printer,
   Search,
@@ -30,13 +31,13 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  group: 'Quick Actions' | '13-Day Schedule' | 'Trains & Places' | 'Japanese Phrases';
+  group: 'Quick Actions' | '13-Day Schedule' | 'Trains & Places' | 'Japanese Phrases' | 'Trip Assistant';
   title: string;
   subtitle: string;
   meta?: string;
   searchText: string;
   speakJp?: string;
-  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget';
+  icon: 'action' | 'schedule' | 'transit' | 'place' | 'phrase' | 'print' | 'theme' | 'logout' | 'budget' | 'assistant';
   onSelect: () => void;
 }
 
@@ -65,6 +66,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     setActiveDayId,
     openFlywireDrawer,
     openPrintSheet,
+    openAssistant,
     theme,
     toggleTheme,
     signOut,
@@ -109,6 +111,19 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const actions: PaletteItem[] = [
+      {
+        id: 'act-ai',
+        group: 'Quick Actions',
+        title: 'Ask Trip Assistant (Gemini)',
+        subtitle: 'Ask about schedules, trains, budgets, or translate a Japanese photo',
+        meta: '⌘J',
+        searchText: 'ai assistant gemini chat ask translate photo menu help question',
+        icon: 'assistant',
+        onSelect: () => {
+          closeCommandPalette();
+          openAssistant();
+        },
+      },
       {
         id: 'act-flywire',
         group: 'Quick Actions',
@@ -239,6 +254,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
   }, [
     closeCommandPalette,
     onNavigateTab,
+    openAssistant,
     openFlywireDrawer,
     openPrintSheet,
     setActiveDayId,
@@ -266,7 +282,7 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
     }
 
     const terms = q.split(/\s+/).filter(Boolean);
-    return allItems
+    const matches = allItems
       .filter((item) =>
         terms.every(
           (t) =>
@@ -275,8 +291,25 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
             item.searchText.includes(t)
         )
       )
-      .slice(0, 18);
-  }, [allItems, query]);
+      .slice(0, 17);
+
+    const askFallback: PaletteItem = {
+      id: `ask-ai-${q}`,
+      group: 'Trip Assistant',
+      title: `Ask Kansai AI about "${query.trim()}"`,
+      subtitle: 'Get a trip-aware answer grounded in your Osaka schedule, trains, and budget',
+      meta: 'Ask AI',
+      searchText: q,
+      icon: 'assistant',
+      onSelect: () => {
+        const promptText = query.trim();
+        closeCommandPalette();
+        openAssistant(promptText);
+      },
+    };
+
+    return [...matches, askFallback];
+  }, [allItems, closeCommandPalette, openAssistant, query]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -348,6 +381,8 @@ export function CommandPalette({ onNavigateTab }: CommandPaletteProps) {
         );
       case 'logout':
         return <LogOut className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
+      case 'assistant':
+        return <MessageSquare className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
       default:
         return <CreditCard className="w-4 h-4 text-[var(--text-muted)] shrink-0" />;
     }

@@ -7,6 +7,7 @@ import { Layout } from './components/Layout';
 import { AuthModal } from './components/AuthModal';
 import { CommandPalette } from './components/CommandPalette';
 import { PrintCheatSheet } from './components/PrintCheatSheet';
+import { TripAssistantDrawer } from './components/TripAssistantDrawer';
 import { OverviewDashboard } from './components/OverviewDashboard';
 import { ItineraryView } from './components/ItineraryView';
 import { TransitView } from './components/TransitView';
@@ -111,6 +112,7 @@ export default function App() {
       </Layout>
 
       <CommandPalette onNavigateTab={handleNavigateTab} />
+      <TripAssistantDrawer activeTab={activeTab} onNavigateTab={handleNavigateTab} />
       <PrintCheatSheet />
       <AuthModal />
     </>

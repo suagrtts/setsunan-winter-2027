@@ -361,6 +361,11 @@ interface TripStoreValue {
   flywireDrawerOpen: boolean;
   openFlywireDrawer: () => void;
   closeFlywireDrawer: () => void;
+  assistantOpen: boolean;
+  assistantPrefill: string | null;
+  openAssistant: (prefillPrompt?: string) => void;
+  closeAssistant: () => void;
+  clearAssistantPrefill: () => void;
 
   // Day Notes
   dayNotes: DayNoteItem[];
@@ -448,6 +453,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [printSheetOpen, setPrintSheetOpen] = useState(false);
   const [flywireDrawerOpen, setFlywireDrawerOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantPrefill, setAssistantPrefill] = useState<string | null>(null);
 
   const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
     readJson<boolean>(STORAGE_KEYS.includeUsj, false)
@@ -903,8 +910,15 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    try {
+      window.sessionStorage.removeItem('kansai27_assistant_chat_v1');
+    } catch {
+      // ignore
+    }
     setUser(null);
     setAuthModalOpen(false);
+    setAssistantOpen(false);
+    setAssistantPrefill(null);
     setCloudCohortMessages([]);
     setPollVotes([]);
     setSyncStatus('local');
@@ -1450,6 +1464,21 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  const openAssistant = useCallback((prefillPrompt?: string) => {
+    if (typeof prefillPrompt === 'string' && prefillPrompt.trim()) {
+      setAssistantPrefill(prefillPrompt.trim());
+    }
+    setAssistantOpen(true);
+  }, []);
+
+  const closeAssistant = useCallback(() => {
+    setAssistantOpen(false);
+  }, []);
+
+  const clearAssistantPrefill = useCallback(() => {
+    setAssistantPrefill(null);
+  }, []);
+
   const value = useMemo<TripStoreValue>(
     () => ({
       user,
@@ -1506,6 +1535,11 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       flywireDrawerOpen,
       openFlywireDrawer: () => setFlywireDrawerOpen(true),
       closeFlywireDrawer: () => setFlywireDrawerOpen(false),
+      assistantOpen,
+      assistantPrefill,
+      openAssistant,
+      closeAssistant,
+      clearAssistantPrefill,
       dayNotes,
       addDayNote,
       deleteDayNote,
@@ -1525,11 +1559,15 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       addDayNote,
       addExpense,
       addPackingItem,
+      assistantOpen,
+      assistantPrefill,
       authLoading,
       authModalOpen,
       authNotice,
       castPollVote,
       checklist,
+      clearAssistantPrefill,
+      closeAssistant,
       cohortLoading,
       cohortMessages,
       commandPaletteOpen,
@@ -1548,6 +1586,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       liveFxUpdatedAt,
       liveWeather,
       myVoteOption,
+      openAssistant,
       packingItems,
       pollLoading,
       pollVotes,
