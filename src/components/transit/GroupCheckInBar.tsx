@@ -95,8 +95,12 @@ export function GroupCheckInBar({
       setSelectedNodeId(myCheckin.nodeId);
       setNote(myCheckin.note);
       setOpenToJoin(myCheckin.openToJoin);
+    } else {
+      setSelectedNodeId('dotonbori');
+      setNote('');
+      setOpenToJoin(true);
     }
-  }, [myCheckin]);
+  }, [myCheckin, user?.id]);
 
   useEffect(() => {
     const onFocusSection = (event: Event) => {
@@ -182,6 +186,9 @@ export function GroupCheckInBar({
               · {activeCheckins.length} checked in
             </span>
           </div>
+          <p className="text-xs text-[var(--text-muted)] leading-relaxed text-pretty">
+            Opt-in pin · Only visible to verified CIT-U students until it expires or you clear it.
+          </p>
           {checkinsSyncMode === 'local_preview' && (
             <p className="text-[11px] text-[var(--text-muted)]">
               Preview mode · Run 003 SQL for live 12-student sync
@@ -191,7 +198,7 @@ export function GroupCheckInBar({
 
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full sm:shrink-0">
           {myCheckin && (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)] min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-[var(--text-secondary)] min-w-0">
               <span className="font-medium text-[var(--text-primary)]">
                 You: {NODE_LABEL_BY_ID[myCheckin.nodeId] ?? myCheckin.nodeId}
               </span>
@@ -202,10 +209,10 @@ export function GroupCheckInBar({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleClear()}
-                className="btn-ghost"
+                className="btn-secondary min-h-[44px]"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={2} />
-                <span>Clear</span>
+                <span>Clear my pin</span>
               </button>
             </div>
           )}

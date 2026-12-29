@@ -26,10 +26,11 @@ import {
   formatNextDueLabel,
   formatSm2IntervalPreview,
   isCardDue,
-  readSm2Store,
-  readStudyStreak,
-  recordStudyReview,
-  writeSm2Store,
+  loadSm2Store,
+  loadStudyStreak,
+  recordCardReview,
+  resetSm2Store,
+  saveSm2Store,
   type Sm2CardStore,
   type Sm2Grade,
   type StudyPhraseCard,
@@ -42,6 +43,7 @@ import {
   streamTripAssistant,
   type AssistantAction,
 } from '../../lib/tripAssistantApi';
+import { subscribeVaultHydrated } from '../../lib/userStorage';
 import { MessageContent } from '../assistant/MessageContent';
 import type { JapaneseSpeechState } from './useJapaneseSpeech';
 
@@ -77,6 +79,7 @@ export function FlashcardDeck({
   onDueCountChange,
 }: FlashcardDeckProps) {
   const {
+    user,
     profile,
     checklist,
     packingItems,
@@ -93,6 +96,7 @@ export function FlashcardDeck({
     groupCheckins,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const prefersReduced = useReducedMotion();
 
   // Unified card library: curated Setsunan Class & Intro deck + everyday phrasebook
@@ -107,8 +111,10 @@ export function FlashcardDeck({
     return combined;
   }, [phrases]);
 
-  const [sm2Store, setSm2Store] = useState<Sm2CardStore>(readSm2Store);
-  const [streak, setStreak] = useState<StudyStreakState>(readStudyStreak);
+  const [sm2Store, setSm2Store] = useState<Sm2CardStore>(() => loadSm2Store(userId));
+  const [streak, setStreak] = useState<StudyStreakState>(() =>
+    loadStudyStreak(userId)
+  );
   const [deckFilter, setDeckFilter] = useState<DeckFilterKey>('all');
   const [customOrder, setCustomOrder] = useState<string[] | null>(null);
   const [index, setIndex] = useState(0);
@@ -212,6 +218,29 @@ export function FlashcardDeck({
     setAccentResult(null);
   }, [cancelAccentCapture]);
 
+  // Re-hydrate user-scoped SM-2 progress & streak whenever user changes or cloud vault syncs
+  useEffect(() => {
+    resetCardTransientUi();
+    setLastRatedFeedback(null);
+    setFlipped(false);
+    setShowHint(false);
+    setSm2Store(loadSm2Store(userId));
+    setStreak(loadStudyStreak(userId));
+  }, [resetCardTransientUi, userId]);
+
+  useEffect(() => {
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setSm2Store({});
+        setStreak(loadStudyStreak(null));
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      setSm2Store(loadSm2Store(userId));
+      setStreak(loadStudyStreak(userId));
+    });
+  }, [userId]);
+
   const goTo = useCallback(
     (nextIdx: number) => {
       if (orderedCards.length === 0) return;
@@ -242,9 +271,9 @@ export function FlashcardDeck({
         ...sm2Store,
         [current.id]: nextCardState,
       };
-      writeSm2Store(nextStore);
+      saveSm2Store(userId, nextStore);
       setSm2Store(nextStore);
-      setStreak((prev) => recordStudyReview(prev, now));
+      setStreak((prev) => recordCardReview(userId, prev, now));
 
       const nextIntervalText = formatSm2IntervalPreview(sm2Store[current.id], grade);
       setLastRatedFeedback(
@@ -263,7 +292,7 @@ export function FlashcardDeck({
         setIndex((i) => (i + 1) % orderedCards.length);
       }
     },
-    [current, deckFilter, orderedCards.length, resetCardTransientUi, sm2Store, speech]
+    [current, deckFilter, orderedCards.length, resetCardTransientUi, sm2Store, speech, userId]
   );
 
   // Desktop keyboard shortcuts (Space flip, ←/→ nav, S speak, 1/2/3 SM-2 grade when flipped)
@@ -321,6 +350,7 @@ export function FlashcardDeck({
       setAccentResult({ cardId: card.id, text: '', shadowPhrases: [] });
 
       const tripContext = buildTripAiContext({
+        userId,
         activeTab: 'toolkit',
         activeDayId,
         simulatedOsakaDay,
@@ -407,6 +437,7 @@ export function FlashcardDeck({
       pollVotes,
       profile,
       simulatedOsakaDay,
+      userId,
     ]
   );
 
@@ -487,7 +518,7 @@ export function FlashcardDeck({
   const handleResetProgress = () => {
     speech.stop();
     resetCardTransientUi();
-    writeSm2Store({});
+    resetSm2Store(userId);
     setSm2Store({});
     setCustomOrder(null);
     setIndex(0);

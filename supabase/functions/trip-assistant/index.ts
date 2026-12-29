@@ -10,6 +10,71 @@ const MAX_TARGET_PHRASE_CHARS = 300;
 const MAX_CONTEXT_CHARS = 18000;
 const MAX_IMAGE_BASE64_BYTES = 4 * 1024 * 1024; // 4 MB base64 string cap
 const MAX_AUDIO_BASE64_BYTES = 6 * 1024 * 1024; // 6 MB base64 string cap (~45s 16kHz mono WAV)
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 25;
+
+// Per-isolate sliding window rate limiter keyed strictly by authenticated user.id
+const userRateLimitTimestamps = new Map<string, number[]>();
+
+function checkUserRateLimit(userId: string): {
+  allowed: boolean;
+  retryAfterSeconds: number;
+} {
+  const now = Date.now();
+  const windowStart = now - RATE_LIMIT_WINDOW_MS;
+
+  // Opportunistic cleanup to keep isolate memory bounded
+  if (userRateLimitTimestamps.size > 500) {
+    for (const [uid, stamps] of userRateLimitTimestamps.entries()) {
+      const recent = stamps.filter((ts) => ts > windowStart);
+      if (recent.length === 0) {
+        userRateLimitTimestamps.delete(uid);
+      } else {
+        userRateLimitTimestamps.set(uid, recent);
+      }
+    }
+  }
+
+  const existing = userRateLimitTimestamps.get(userId) ?? [];
+  const active = existing.filter((ts) => ts > windowStart);
+
+  if (active.length >= RATE_LIMIT_MAX_REQUESTS) {
+    userRateLimitTimestamps.set(userId, active);
+    const oldest = active[0] ?? now;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldest + RATE_LIMIT_WINDOW_MS - now) / 1000)
+    );
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  active.push(now);
+  userRateLimitTimestamps.set(userId, active);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+/**
+ * Zero-PII error tagger: extracts ONLY error class name + numeric status/code.
+ * Never logs raw error messages or stacks that could contain prompts, notes, or user payloads.
+ */
+function safeErrorTag(err: unknown): string {
+  if (!err || typeof err !== 'object') return 'UnknownError';
+  const obj = err as { name?: unknown; status?: unknown; code?: unknown };
+  const name =
+    typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim().slice(0, 64)
+      : 'Error';
+  const statusPart =
+    typeof obj.status === 'number' && Number.isFinite(obj.status)
+      ? ` status=${obj.status}`
+      : '';
+  const codePart =
+    (typeof obj.code === 'string' || typeof obj.code === 'number') &&
+    String(obj.code).length <= 32
+      ? ` code=${String(obj.code)}`
+      : '';
+  return `${name}${statusPart}${codePart}`;
+}
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_AUDIO_MIMES = new Set([
@@ -88,6 +153,12 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers':
     'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Expose-Headers': 'Retry-After',
+};
+
+const BASE_SECURITY_HEADERS: Record<string, string> = {
+  ...CORS_HEADERS,
+  'X-Content-Type-Options': 'nosniff',
 };
 
 interface IncomingMessage {
@@ -241,13 +312,18 @@ type AssistantAction =
       notes?: string;
     };
 
-function jsonResponse(body: Record<string, unknown>, status = 200): Response {
+function jsonResponse(
+  body: Record<string, unknown>,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...BASE_SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
+      'Cache-Control': 'no-store, private',
+      ...(extraHeaders ?? {}),
     },
   });
 }
@@ -868,7 +944,12 @@ function extractTextFromInteraction(interaction: unknown): string {
 
 async function handleRequest(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', {
+      headers: {
+        ...BASE_SECURITY_HEADERS,
+        'Cache-Control': 'no-store, private',
+      },
+    });
   }
 
   if (req.method !== 'POST') {
@@ -937,6 +1018,20 @@ async function handleRequest(req: Request): Promise<Response> {
           'Trip Assistant is restricted to verified Setsunan Winter 2027 students.',
       },
       403
+    );
+  }
+
+  // 1b. Per-user sliding-window rate limit (25 req / 60s)
+  const rateLimit = checkUserRateLimit(user.id);
+  if (!rateLimit.allowed) {
+    return jsonResponse(
+      {
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: `You're sending requests too quickly. Please wait ${rateLimit.retryAfterSeconds}s and try again.`,
+      },
+      429,
+      { 'Retry-After': String(rateLimit.retryAfterSeconds) }
     );
   }
 
@@ -1281,9 +1376,7 @@ async function handleRequest(req: Request): Promise<Response> {
         model: MODEL_ID,
       });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Gemini request failed unexpectedly.';
-      console.error('[trip-assistant] Non-stream Gemini error:', message);
+      console.error('[trip-assistant] Non-stream Gemini error:', safeErrorTag(err));
       return jsonResponse({
         ok: false,
         code: 'ERROR',
@@ -1384,11 +1477,7 @@ async function handleRequest(req: Request): Promise<Response> {
           model: MODEL_ID,
         });
       } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Gemini streaming failed unexpectedly.';
-        console.error('[trip-assistant] Stream Gemini error:', message);
+        console.error('[trip-assistant] Stream Gemini error:', safeErrorTag(err));
         sendEvent({
           type: 'error',
           code: 'ERROR',
@@ -1408,9 +1497,9 @@ async function handleRequest(req: Request): Promise<Response> {
   return new Response(sseStream, {
     status: 200,
     headers: {
-      ...CORS_HEADERS,
+      ...BASE_SECURITY_HEADERS,
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'no-store, private, no-cache, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     },
@@ -1421,9 +1510,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     return await handleRequest(req);
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : 'Unexpected server error.';
-    console.error('[trip-assistant] Unhandled error:', message);
+    console.error('[trip-assistant] Unhandled error:', safeErrorTag(err));
     return jsonResponse(
       {
         ok: false,

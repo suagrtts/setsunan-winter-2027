@@ -218,6 +218,8 @@ export type Database = {
           notes: string | null;
           paid_by_name: string;
           participants: string[];
+          settled_at: string | null;
+          settled_by: string | null;
           spent_date: string | null;
           title: string;
         };
@@ -230,6 +232,8 @@ export type Database = {
           notes?: string | null;
           paid_by_name: string;
           participants: string[];
+          settled_at?: string | null;
+          settled_by?: string | null;
           spent_date?: string | null;
           title: string;
         };
@@ -242,6 +246,8 @@ export type Database = {
           notes?: string | null;
           paid_by_name?: string;
           participants?: string[];
+          settled_at?: string | null;
+          settled_by?: string | null;
           spent_date?: string | null;
           title?: string;
         };
@@ -334,6 +340,27 @@ export type Database = {
         };
         Relationships: [];
       };
+      w27_user_private_state: {
+        Row: {
+          state_json: Json;
+          state_version: number;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          state_json?: Json;
+          state_version?: number;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          state_json?: Json;
+          state_version?: number;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -346,6 +373,31 @@ export type Database = {
       w27_join_group: {
         Args: { p_code?: string };
         Returns: boolean;
+      };
+      w27_privacy_audit: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      w27_set_group_split_settled: {
+        Args: { p_settled: boolean; p_split_id: string };
+        Returns: {
+          amount_jpy: number;
+          created_at: string;
+          created_by: string;
+          id: string;
+          is_settled: boolean;
+          notes: string | null;
+          paid_by_name: string;
+          participants: string[];
+          settled_at: string | null;
+          settled_by: string | null;
+          spent_date: string | null;
+          title: string;
+        };
+      };
+      w27_wipe_my_personal_data: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
       };
     };
     Enums: {
@@ -488,3 +540,4 @@ export type CohortMessageRow = Tables<'w27_cohort_messages'>;
 export type MembershipRow = Tables<'w27_memberships'>;
 export type GroupSplitRow = Tables<'w27_group_splits'>;
 export type CheckinRow = Tables<'w27_checkins'>;
+export type UserPrivateStateRow = Tables<'w27_user_private_state'>;

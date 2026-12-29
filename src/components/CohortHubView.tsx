@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Check,
@@ -90,7 +90,6 @@ export function CohortHubView() {
   const {
     user,
     profile,
-    voterId,
     cohortMessages,
     cohortLoading,
     postCohortMessage,
@@ -114,6 +113,17 @@ export function CohortHubView() {
     text: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAuthorName(cleanDefaultName(profile.displayName));
+  }, [user?.id, profile.displayName]);
+
+  useEffect(() => {
+    setFlightInfo('');
+    setBody('');
+    setFeedback(null);
+    setFlightShareNotice(null);
+  }, [user?.id]);
 
   const filteredMessages = useMemo(() => {
     if (activeFilter === 'All') return cohortMessages;
@@ -179,9 +189,7 @@ export function CohortHubView() {
       if (msg.tag !== 'Flights' && !msg.flightInfo.trim()) continue;
       const raw = msg.flightInfo.trim() || msg.body.slice(0, 72);
       const seg = extractFlightSegments(raw);
-      const isYou = Boolean(
-        (user && msg.authorId === user.id) || msg.authorId === voterId
-      );
+      const isYou = Boolean(user?.id && msg.authorId === user.id);
       if (msg.authorId) seenAuthorIds.add(msg.authorId);
 
       entries.push({
@@ -195,8 +203,7 @@ export function CohortHubView() {
       });
     }
 
-    const userAlreadyPosted =
-      (user && seenAuthorIds.has(user.id)) || seenAuthorIds.has(voterId);
+    const userAlreadyPosted = Boolean(user?.id && seenAuthorIds.has(user.id));
 
     if (hasSavedFlight && !userAlreadyPosted) {
       entries.unshift({
@@ -232,7 +239,6 @@ export function CohortHubView() {
     savedFlightSnippet,
     signedInLabel,
     user,
-    voterId,
   ]);
 
   // Identify students landing within 90 minutes of each other on Jan 17
@@ -253,9 +259,7 @@ export function CohortHubView() {
 
   const canDeleteMessage = (msg: CohortMessageItem): boolean => {
     if (msg.id.startsWith('starter-')) return false;
-    if (user && msg.authorId === user.id) return true;
-    if (msg.isLocalOnly && msg.authorId === voterId) return true;
-    return false;
+    return Boolean(user?.id && msg.authorId === user.id);
   };
 
   const handleShareSavedFlight = async () => {
@@ -353,12 +357,15 @@ export function CohortHubView() {
     <div className="space-y-6 min-w-0">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <h1 className="text-2xl sm:text-3xl font-semibold text-[var(--text-primary)]">
             CIT-U Group Board
           </h1>
           <p className="text-sm text-[var(--text-secondary)]">
             Share flight times, plan dorm meetups, drop food spots, and ask classmates questions.
+          </p>
+          <p className="text-xs text-[var(--text-muted)] text-pretty">
+            Shared with verified CIT-U students · Your expenses, packing, notes, and AI chats stay private.
           </p>
         </div>
 

@@ -14,9 +14,12 @@ import {
   formatGcashSettleUpSummary,
 } from '../../lib/settleUp';
 import { useTripStore } from '../../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../../lib/userStorage';
 import { formatJpy, formatPhp } from './CurrencyConverterCard';
-
-const CUSTOM_ROSTER_KEY = 'w27_splitwise_roster_v1';
 
 const DEFAULT_CLASSMATE_NAMES = [
   'Kieth',
@@ -38,19 +41,12 @@ function cleanDisplayName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ');
 }
 
-function readCustomRoster(): string[] {
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_ROSTER_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((v): v is string => typeof v === 'string')
-      .map(cleanDisplayName)
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
+function sanitizeCustomRoster(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v): v is string => typeof v === 'string')
+    .map(cleanDisplayName)
+    .filter(Boolean);
 }
 
 function dedupeNames(names: string[]): string[] {
@@ -79,6 +75,7 @@ export function GroupSettleUpCard() {
     deleteGroupSplit,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const defaultMyName = cleanDisplayName(profile.displayName) || 'Me';
 
   const [expanded, setExpanded] = useState<boolean>(() => {
@@ -88,7 +85,9 @@ export function GroupSettleUpCard() {
     return true;
   });
 
-  const [customNames, setCustomNames] = useState<string[]>(readCustomRoster);
+  const [customNames, setCustomNames] = useState<string[]>(() =>
+    sanitizeCustomRoster(readUserJson(userId, 'custom_roster', []))
+  );
   const [billTitle, setBillTitle] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [paidByName, setPaidByName] = useState(defaultMyName);
@@ -102,13 +101,25 @@ export function GroupSettleUpCard() {
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [balancesOpen, setBalancesOpen] = useState(false);
 
+  // Re-hydrate user-scoped custom roster on account switch or cloud vault sync
   useEffect(() => {
-    try {
-      window.localStorage.setItem(CUSTOM_ROSTER_KEY, JSON.stringify(customNames));
-    } catch {
-      // ignore storage errors
+    if (!userId) {
+      setCustomNames([]);
+      return;
     }
-  }, [customNames]);
+    setCustomNames(sanitizeCustomRoster(readUserJson(userId, 'custom_roster', [])));
+  }, [userId]);
+
+  useEffect(() => {
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setCustomNames([]);
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      setCustomNames(sanitizeCustomRoster(readUserJson(userId, 'custom_roster', [])));
+    });
+  }, [userId]);
 
   // Expand cleanly when jumped to via Command Palette or hash link
   useEffect(() => {
@@ -183,7 +194,9 @@ export function GroupSettleUpCard() {
   const handleAddClassmate = () => {
     const clean = cleanDisplayName(newClassmateName);
     if (!clean) return;
-    setCustomNames((prev) => dedupeNames([...prev, clean]));
+    const nextCustom = dedupeNames([...customNames, clean]);
+    setCustomNames(nextCustom);
+    writeUserJson(userId, 'custom_roster', nextCustom);
     setSelectedParticipants((prev) => dedupeNames([...prev, clean]));
     setNewClassmateName('');
     setFormError(null);
@@ -280,6 +293,9 @@ export function GroupSettleUpCard() {
             </h2>
             <p className="text-xs text-[var(--text-muted)] mt-0.5 tabular-nums">
               {subtitleText}
+            </p>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+              Shared with verified CIT-U students · Only the bill creator can edit or delete.
             </p>
             {groupSplitsSyncMode === 'local_preview' && (
               <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
@@ -697,10 +713,7 @@ export function GroupSettleUpCard() {
             ) : (
               <ul className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
                 {groupSplits.map((split) => {
-                  const canDelete =
-                    Boolean(split.isLocalOnly) ||
-                    !split.createdBy ||
-                    split.createdBy === user?.id;
+                  const canDelete = Boolean(user?.id) && split.createdBy === user?.id;
                   const phpEq = Math.round(split.amountJpy * fxRate);
                   return (
                     <li

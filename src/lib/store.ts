@@ -28,9 +28,27 @@ import {
   type LiveWeatherData,
 } from './liveData';
 import type { GroupSplitItem } from './settleUp';
+import {
+  CLOUD_SYNCED_VAULT_SLICES,
+  applyUserVaultSnapshot,
+  auditLocalStorageIsolation,
+  collectUserVaultSnapshot,
+  emitVaultHydrated,
+  migrateLegacyStorageForUser,
+  purgeAllPersonalDeviceData,
+  purgeUserLocalData,
+  readUserJson,
+  subscribePrivateSliceWrite,
+  writeUserJson,
+  writeUserJsonSilent,
+  type LocalStorageIsolationAudit,
+  type PersonalStorageSlice,
+} from './userStorage';
 
 export type { GroupSplitItem } from './settleUp';
+export type { LocalStorageIsolationAudit } from './userStorage';
 export type MultiplayerSyncMode = 'cloud' | 'local_preview';
+export type PrivateVaultCloudMode = 'cloud' | 'local_only';
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 export type ThemeMode = 'light' | 'dark';
@@ -48,6 +66,10 @@ export type AssistantIntent =
 
 export const JAN24_POLL_KEY = 'sun_jan24_free_day';
 export const FOCUS_SECTION_EVENT = 'kansai27:focus-section';
+
+const THEME_STORAGE_KEY = 'kansai27_theme';
+const AUTH_STORAGE_KEY = 'setsunan-w27-auth';
+const PENDING_GROUP_CODE_KEY = 'kansai27_pending_group_code';
 
 export function dispatchFocusSection(sectionId: string): void {
   if (typeof window === 'undefined' || !sectionId) return;
@@ -199,6 +221,65 @@ export interface SetCheckInInput {
   displayName?: string;
 }
 
+export interface PrivacyAuditReport {
+  checkedAt: string;
+  authenticated: boolean;
+  isGroupMember: boolean;
+  userId: string | null;
+  userEmail: string | null;
+  migration004Active: boolean;
+  databaseIsolationOk: boolean;
+  foreignRowsVisibleTotal: number;
+  foreignRowsVisible: {
+    profiles: number;
+    checklist: number;
+    packing: number;
+    expenses: number;
+    day_notes: number;
+    private_state: number;
+    memberships: number;
+  };
+  ownRowCounts: {
+    profile: number;
+    checklist: number;
+    packing: number;
+    expenses: number;
+    day_notes: number;
+    private_state: number;
+    active_checkin: number;
+  };
+  deviceStorage: LocalStorageIsolationAudit;
+  privateVaultCloudMode: PrivateVaultCloudMode;
+}
+
+type LooseRpcResult<T = unknown> = {
+  data: T | null;
+  error: { code?: string; message?: string; details?: string; status?: number } | null;
+  status?: number;
+};
+
+interface LooseSupabaseClient {
+  rpc: (fn: string, params?: Record<string, unknown>) => PromiseLike<LooseRpcResult>;
+  from: (table: string) => {
+    select: (cols: string) => {
+      eq: (col: string, val: string) => {
+        maybeSingle: () => PromiseLike<LooseRpcResult<Record<string, unknown>>>;
+      };
+    };
+    upsert: (
+      row: Record<string, unknown>,
+      opts?: { onConflict?: string }
+    ) => PromiseLike<LooseRpcResult>;
+    delete: () => {
+      eq: (col: string, val: string) => PromiseLike<LooseRpcResult>;
+    };
+  };
+}
+
+function asLooseClient(): LooseSupabaseClient | null {
+  return supabase as unknown as LooseSupabaseClient | null;
+}
+
 function isMissingTableError(
   error: { code?: string; message?: string; details?: string; status?: number } | null | undefined,
   httpStatus?: number
@@ -218,18 +299,46 @@ function isMissingTableError(
   );
 }
 
-function getLocalSplitsKey(userId: string): string {
-  return `w27_group_splits_local_v1_${userId}`;
+function isMissingRpcError(
+  error: { code?: string; message?: string; details?: string; status?: number } | null | undefined,
+  httpStatus?: number
+): boolean {
+  if (!error && httpStatus !== 404) return false;
+  const code = (error?.code ?? '').toUpperCase();
+  const msg = `${error?.message ?? ''} ${error?.details ?? ''}`.toLowerCase();
+  return (
+    httpStatus === 404 ||
+    error?.status === 404 ||
+    code === '42883' ||
+    code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('function') && msg.includes('does not exist')
+  );
 }
 
-function getLocalCheckinsKey(userId: string): string {
-  return `w27_checkins_local_v1_${userId}`;
+function clampAmountJpy(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(10_000_000, Math.round(num * 100) / 100);
+}
+
+function clampFxRate(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0.05 || num > 5) return PROGRAM_INFO.defaultFxRate;
+  return Number(num.toFixed(4));
+}
+
+function clampWeightG(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.min(50_000, Math.round(num));
 }
 
 function dedupeNames(names: string[], fallbackName: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const raw of names) {
+    if (typeof raw !== 'string') continue;
     const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
     if (!clean) continue;
     const key = clean.toLowerCase();
@@ -244,21 +353,6 @@ function dedupeNames(names: string[], fallbackName: string): string[] {
   return out;
 }
 
-const STORAGE_KEYS = {
-  theme: 'kansai27_theme',
-  profile: 'kansai27_profile',
-  checklist: 'kansai27_checklist',
-  packing: 'kansai27_packing',
-  packingBagMap: 'kansai27_packing_bag_map',
-  expenses: 'kansai27_expenses',
-  fxRate: 'kansai27_fx_rate',
-  fxManual: 'kansai27_fx_manual',
-  includeUsj: 'kansai27_include_usj',
-  dayNotes: 'kansai27_day_notes',
-  pollVotes: 'kansai27_poll_votes',
-  localCohortMessages: 'kansai27_local_cohort_messages',
-} as const;
-
 function makeUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -268,24 +362,6 @@ function makeUuid(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
-}
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJson(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota / private mode failures
-  }
 }
 
 function inferBagFromSeed(
@@ -354,22 +430,78 @@ const DEFAULT_PROFILE: ProfileState = {
   departureTime: '16:45',
 };
 
-const SEED_CHECKLIST: ChecklistStateItem[] = PRE_DEPARTURE_CHECKLIST.map((item) => ({
-  ...item,
-  isDone: false,
-  notes: '',
-}));
+function buildDefaultProfileForUser(u: User | null): ProfileState {
+  if (!u) return { ...DEFAULT_PROFILE };
+  const metaName =
+    typeof u.user_metadata?.display_name === 'string'
+      ? u.user_metadata.display_name.trim()
+      : '';
+  const emailName = u.email?.split('@')[0]?.trim() ?? '';
+  const metaUni =
+    typeof u.user_metadata?.university === 'string'
+      ? u.user_metadata.university.trim()
+      : '';
+  return {
+    ...DEFAULT_PROFILE,
+    displayName: (metaName || emailName || 'CIT-U Student').slice(0, 80),
+    university: (metaUni || 'CIT-U').slice(0, 80),
+  };
+}
 
-const SEED_PACKING: PackingItem[] = DEFAULT_PACKING_ITEMS.map((item) => ({
-  id: item.id,
-  title: item.title,
-  category: item.category,
-  weightG: item.weightG,
-  bag: item.bag,
-  isPacked: false,
-  isEssential: item.isEssential,
-  note: item.note,
-}));
+function makeSeedChecklist(): ChecklistStateItem[] {
+  return PRE_DEPARTURE_CHECKLIST.map((item) => ({
+    ...item,
+    isDone: false,
+    notes: '',
+  }));
+}
+
+function makeSeedPacking(): PackingItem[] {
+  return DEFAULT_PACKING_ITEMS.map((item) => ({
+    id: item.id,
+    title: item.title,
+    category: item.category,
+    weightG: item.weightG,
+    bag: item.bag,
+    isPacked: false,
+    isEssential: item.isEssential,
+    note: item.note,
+  }));
+}
+
+function serializeChecklistCompact(
+  items: ChecklistStateItem[]
+): Record<string, { isDone: boolean; notes: string }> {
+  const compact: Record<string, { isDone: boolean; notes: string }> = {};
+  for (const item of items) {
+    compact[item.itemKey] = { isDone: Boolean(item.isDone), notes: item.notes ?? '' };
+  }
+  return compact;
+}
+
+function serializePackingBagMap(items: PackingItem[]): Record<string, PackingItem['bag']> {
+  const bagMap: Record<string, PackingItem['bag']> = {};
+  for (const item of items) {
+    bagMap[item.title] = item.bag;
+  }
+  return bagMap;
+}
+
+function writePrivateCacheDirect(
+  userId: string,
+  slice: PersonalStorageSlice,
+  value: unknown
+): void {
+  writeUserJsonSilent(userId, slice, value);
+}
+
+function getUtf8ByteLength(text: string): number {
+  try {
+    return new TextEncoder().encode(text).length;
+  } catch {
+    return text.length * 2;
+  }
+}
 
 const STARTER_COHORT_MESSAGES: CohortMessageItem[] = [
   {
@@ -523,6 +655,16 @@ interface TripStoreValue {
   checkinsSyncMode: MultiplayerSyncMode;
   setMyCheckin: (input: SetCheckInInput) => Promise<void>;
   clearMyCheckin: () => Promise<void>;
+
+  // Singularity Privacy Vault & Data Integrity APIs
+  privateVaultCloudMode: PrivateVaultCloudMode;
+  runPrivacyIntegrityAudit: () => Promise<PrivacyAuditReport>;
+  exportMyPersonalData: () => { filename: string; recordCount: number };
+  importMyPersonalData: (
+    rawJson: string
+  ) => Promise<{ ok: boolean; summary: string; error?: string }>;
+  wipeLocalDeviceCache: () => { removedKeys: number };
+  wipeMyCloudPersonalData: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 const TripStoreContext = createContext<TripStoreValue | null>(null);
@@ -530,7 +672,7 @@ const TripStoreContext = createContext<TripStoreValue | null>(null);
 export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEYS.theme);
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
       if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) return 'dark';
     } catch {
@@ -545,37 +687,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [profile, setProfile] = useState<ProfileState>(() => ({
-    ...DEFAULT_PROFILE,
-    ...readJson<Partial<ProfileState>>(STORAGE_KEYS.profile, {}),
-  }));
-
-  const [checklist, setChecklist] = useState<ChecklistStateItem[]>(() => {
-    const saved = readJson<Record<string, { isDone: boolean; notes: string }>>(
-      STORAGE_KEYS.checklist,
-      {}
-    );
-    return SEED_CHECKLIST.map((item) => ({
-      ...item,
-      isDone: Boolean(saved[item.itemKey]?.isDone),
-      notes: saved[item.itemKey]?.notes ?? '',
-    }));
-  });
-
-  const [packingItems, setPackingItems] = useState<PackingItem[]>(() => {
-    const saved = readJson<PackingItem[] | null>(STORAGE_KEYS.packing, null);
-    if (saved && Array.isArray(saved) && saved.length > 0) return saved;
-    return SEED_PACKING;
-  });
-
-  const [expenses, setExpenses] = useState<ExpenseItem[]>(() =>
-    readJson<ExpenseItem[]>(STORAGE_KEYS.expenses, [])
-  );
-
-  const [fxRate, setFxRateState] = useState<number>(() => {
-    const saved = readJson<number>(STORAGE_KEYS.fxRate, PROGRAM_INFO.defaultFxRate);
-    return Number.isFinite(saved) && saved > 0.1 && saved < 2 ? saved : PROGRAM_INFO.defaultFxRate;
-  });
+  // ZERO global personal hydration at boot — clean empty defaults until user signs in
+  const [profile, setProfile] = useState<ProfileState>(() => ({ ...DEFAULT_PROFILE }));
+  const [checklist, setChecklist] = useState<ChecklistStateItem[]>(() => makeSeedChecklist());
+  const [packingItems, setPackingItems] = useState<PackingItem[]>(() => makeSeedPacking());
+  const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [fxRate, setFxRateState] = useState<number>(PROGRAM_INFO.defaultFxRate);
   const [liveFxRate, setLiveFxRate] = useState<number | null>(() => readCachedFx()?.rate ?? null);
   const [liveFxUpdatedAt, setLiveFxUpdatedAt] = useState<string | null>(
     () => readCachedFx()?.fetchedAt ?? null
@@ -600,23 +717,14 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   const [presentationCoachOpen, setPresentationCoachOpen] = useState(false);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
 
-  const [includeUsj, setIncludeUsjState] = useState<boolean>(() =>
-    readJson<boolean>(STORAGE_KEYS.includeUsj, false)
-  );
+  const [includeUsj, setIncludeUsjState] = useState<boolean>(false);
+  const [dayNotes, setDayNotes] = useState<DayNoteItem[]>([]);
 
-  const [dayNotes, setDayNotes] = useState<DayNoteItem[]>(() =>
-    readJson<DayNoteItem[]>(STORAGE_KEYS.dayNotes, [])
-  );
-
-  const [pollVotes, setPollVotes] = useState<PollVoteItem[]>(() =>
-    readJson<PollVoteItem[]>(STORAGE_KEYS.pollVotes, [])
-  );
+  const [pollVotes, setPollVotes] = useState<PollVoteItem[]>([]);
   const [pollLoading, setPollLoading] = useState(false);
 
   const [cloudCohortMessages, setCloudCohortMessages] = useState<CohortMessageItem[]>([]);
-  const [localCohortMessages, setLocalCohortMessages] = useState<CohortMessageItem[]>(() =>
-    readJson<CohortMessageItem[]>(STORAGE_KEYS.localCohortMessages, [])
-  );
+  const [localCohortMessages, setLocalCohortMessages] = useState<CohortMessageItem[]>([]);
   const [cohortLoading, setCohortLoading] = useState(false);
 
   // Pack C Multiplayer state (12-Student Group Splits & Live Check-In Beacons)
@@ -635,24 +743,53 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   checkinsSyncModeRef.current = checkinsSyncMode;
   const [checkinNowMs, setCheckinNowMs] = useState<number>(() => Date.now());
 
+  // Singularity Private Cloud Vault Mode (004 migration w27_user_private_state)
+  const [privateVaultCloudMode, setPrivateVaultCloudMode] =
+    useState<PrivateVaultCloudMode>('local_only');
+  const privateVaultCloudModeRef = useRef<PrivateVaultCloudMode>(privateVaultCloudMode);
+  privateVaultCloudModeRef.current = privateVaultCloudMode;
+
   const guestVoterIdRef = useRef<string>(getOrCreateGuestVoterId());
   const activeVoterId = user?.id ?? guestVoterIdRef.current;
 
-  // Synchronous state mirrors to avoid React 18 batched-updater races during cloud writes
+  // Monotonic session epoch & active-user guards (zero cross-user async race leakage)
+  const sessionEpochRef = useRef<number>(0);
+  const activeUserIdRef = useRef<string | null>(null);
+  const hydratedUserIdRef = useRef<string | null>(null);
+
+  const isCurrentSession = useCallback((uid: string, epoch: number): boolean => {
+    return activeUserIdRef.current === uid && sessionEpochRef.current === epoch;
+  }, []);
+
+  // Synchronous state mirrors
   const profileRef = useRef<ProfileState>(profile);
   profileRef.current = profile;
   const checklistRef = useRef<ChecklistStateItem[]>(checklist);
   checklistRef.current = checklist;
   const packingItemsRef = useRef<PackingItem[]>(packingItems);
   packingItemsRef.current = packingItems;
+  const expensesRef = useRef<ExpenseItem[]>(expenses);
+  expensesRef.current = expenses;
+  const dayNotesRef = useRef<DayNoteItem[]>(dayNotes);
+  dayNotesRef.current = dayNotes;
+  const journalEntriesRef = useRef<JournalEntry[]>(journalEntries);
+  journalEntriesRef.current = journalEntries;
+  const fxRateRef = useRef<number>(fxRate);
+  fxRateRef.current = fxRate;
+  const includeUsjRef = useRef<boolean>(includeUsj);
+  includeUsjRef.current = includeUsj;
   const groupSplitsRef = useRef<GroupSplitItem[]>(groupSplits);
   groupSplitsRef.current = groupSplits;
+  const cloudCohortMessagesRef = useRef<CohortMessageItem[]>(cloudCohortMessages);
+  cloudCohortMessagesRef.current = cloudCohortMessages;
+  const localCohortMessagesRef = useRef<CohortMessageItem[]>(localCohortMessages);
+  localCohortMessagesRef.current = localCohortMessages;
 
-  // Ref-counted cloud write & sync tracker with 8s safety watchdog so syncStatus NEVER hangs
+  // Ref-counted cloud write & sync tracker with 8s safety watchdog
   const pendingWritesRef = useRef(0);
   const hadWriteErrorRef = useRef(false);
   const syncWatchdogRef = useRef<number | null>(null);
-  const lastSyncedUserIdRef = useRef<string | null>(null);
+  const vaultDebounceTimerRef = useRef<number | null>(null);
 
   const clearSyncWatchdog = useCallback(() => {
     if (syncWatchdogRef.current !== null) {
@@ -661,29 +798,41 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clearVaultDebounceTimer = useCallback(() => {
+    if (vaultDebounceTimerRef.current !== null) {
+      window.clearTimeout(vaultDebounceTimerRef.current);
+      vaultDebounceTimerRef.current = null;
+    }
+  }, []);
+
   const resetCloudSyncTracker = useCallback(() => {
     pendingWritesRef.current = 0;
     hadWriteErrorRef.current = false;
-    lastSyncedUserIdRef.current = null;
     clearSyncWatchdog();
-  }, [clearSyncWatchdog]);
+    clearVaultDebounceTimer();
+  }, [clearSyncWatchdog, clearVaultDebounceTimer]);
 
   useEffect(() => {
     return () => {
       clearSyncWatchdog();
+      clearVaultDebounceTimer();
     };
-  }, [clearSyncWatchdog]);
+  }, [clearSyncWatchdog, clearVaultDebounceTimer]);
 
   const runCloudWrite = useCallback(
     async (
-      task: () => PromiseLike<{ error?: unknown } | null | undefined> | Promise<void>
+      task: () => PromiseLike<{ error?: unknown } | null | undefined> | Promise<void>,
+      guard?: { userId: string; epoch: number }
     ): Promise<void> => {
+      if (guard && !isCurrentSession(guard.userId, guard.epoch)) return;
+
+      const startEpoch = guard?.epoch ?? sessionEpochRef.current;
       pendingWritesRef.current += 1;
       setSyncStatus('syncing');
 
       clearSyncWatchdog();
       syncWatchdogRef.current = window.setTimeout(() => {
-        if (pendingWritesRef.current > 0) {
+        if (pendingWritesRef.current > 0 && sessionEpochRef.current === startEpoch) {
           pendingWritesRef.current = 0;
           hadWriteErrorRef.current = false;
           setSyncStatus('error');
@@ -710,6 +859,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         failed = true;
       } finally {
         if (timeoutId !== null) window.clearTimeout(timeoutId);
+        if (sessionEpochRef.current !== startEpoch) {
+          // Session changed or signed out while request was in flight — ignore stale status
+          return;
+        }
         if (failed) hadWriteErrorRef.current = true;
         pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
         if (pendingWritesRef.current === 0) {
@@ -720,10 +873,63 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [clearSyncWatchdog]
+    [clearSyncWatchdog, isCurrentSession]
   );
 
-  // Apply theme class to document root
+  // Push current user's private vault snapshot to w27_user_private_state (silent pre-004 fallback)
+  const pushPrivateVaultSnapshot = useCallback(
+    async (uid: string, epoch: number): Promise<void> => {
+      const loose = asLooseClient();
+      if (!isSupabaseConfigured || !loose) return;
+      if (!isCurrentSession(uid, epoch)) return;
+      if (privateVaultCloudModeRef.current !== 'cloud') return;
+
+      const snapshot = collectUserVaultSnapshot(uid);
+      const serialized = JSON.stringify(snapshot);
+      if (getUtf8ByteLength(serialized) > 510_000) {
+        // Stay safely beneath PostgreSQL 524,288-byte octet_length CHECK constraint
+        return;
+      }
+
+      try {
+        const res = await loose.from('w27_user_private_state').upsert(
+          {
+            user_id: uid,
+            state_json: snapshot,
+            state_version: 1,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id' }
+        );
+        if (!isCurrentSession(uid, epoch)) return;
+        if (res.error && isMissingTableError(res.error, res.status)) {
+          privateVaultCloudModeRef.current = 'local_only';
+          setPrivateVaultCloudMode('local_only');
+        }
+      } catch {
+        // Preserve local isolated namespace cleanly on network hiccup
+      }
+    },
+    [isCurrentSession]
+  );
+
+  // Subscribe to any component writing a CLOUD_SYNCED_VAULT_SLICES key -> 1.2s debounced cloud sync
+  useEffect(() => {
+    return subscribePrivateSliceWrite((writeUid) => {
+      if (!writeUid || writeUid !== activeUserIdRef.current) return;
+      if (hydratedUserIdRef.current !== writeUid) return;
+      if (privateVaultCloudModeRef.current !== 'cloud') return;
+
+      const capturedEpoch = sessionEpochRef.current;
+      clearVaultDebounceTimer();
+      vaultDebounceTimerRef.current = window.setTimeout(() => {
+        vaultDebounceTimerRef.current = null;
+        void pushPrivateVaultSnapshot(writeUid, capturedEpoch);
+      }, 1200);
+    });
+  }, [clearVaultDebounceTimer, pushPrivateVaultSnapshot]);
+
+  // Apply theme class to document root (non-personal device preference)
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -732,7 +938,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       root.classList.remove('dark');
     }
     try {
-      window.localStorage.setItem(STORAGE_KEYS.theme, theme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // ignore
     }
@@ -742,266 +948,270 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Load per-user journal entries when user changes
-  useEffect(() => {
-    if (!user) {
+  // Atomically reset every personal/in-memory state slice and ref mirror
+  const resetAllInMemoryState = useCallback(
+    (nextProfile?: ProfileState) => {
+      const cleanProfile = nextProfile ? { ...nextProfile } : { ...DEFAULT_PROFILE };
+      const cleanChecklist = makeSeedChecklist();
+      const cleanPacking = makeSeedPacking();
+
+      profileRef.current = cleanProfile;
+      setProfile(cleanProfile);
+
+      checklistRef.current = cleanChecklist;
+      setChecklist(cleanChecklist);
+
+      packingItemsRef.current = cleanPacking;
+      setPackingItems(cleanPacking);
+
+      expensesRef.current = [];
+      setExpenses([]);
+
+      fxRateRef.current = PROGRAM_INFO.defaultFxRate;
+      setFxRateState(PROGRAM_INFO.defaultFxRate);
+
+      includeUsjRef.current = false;
+      setIncludeUsjState(false);
+
+      dayNotesRef.current = [];
+      setDayNotes([]);
+
+      journalEntriesRef.current = [];
       setJournalEntries([]);
-      return;
-    }
-    const key = `w27_journal_entries_${user.id}`;
-    const saved = readJson<JournalEntry[]>(key, []);
-    setJournalEntries(Array.isArray(saved) ? saved : []);
-  }, [user]);
 
-  const saveJournalEntry = useCallback(
-    (entry: Omit<JournalEntry, 'updatedAt'>) => {
-      const cleanText = entry.text.trim();
-      if (!cleanText) return;
-      const updated: JournalEntry = {
-        ...entry,
-        text: cleanText,
-        updatedAt: new Date().toISOString(),
-      };
-      setJournalEntries((prev) => {
-        const next = [
-          ...prev.filter((e) => e.dateIso !== entry.dateIso),
-          updated,
-        ].sort((a, b) => a.dateIso.localeCompare(b.dateIso));
-        if (user) {
-          writeJson(`w27_journal_entries_${user.id}`, next);
-        }
-        return next;
-      });
+      setPollVotes([]);
+      cloudCohortMessagesRef.current = [];
+      setCloudCohortMessages([]);
+      localCohortMessagesRef.current = [];
+      setLocalCohortMessages([]);
+
+      groupSplitsRef.current = [];
+      setGroupSplits([]);
+      setRawGroupCheckins([]);
+
+      privateVaultCloudModeRef.current = 'local_only';
+      setPrivateVaultCloudMode('local_only');
     },
-    [user]
+    []
   );
 
-  const deleteJournalEntry = useCallback(
-    (dateIso: string) => {
-      setJournalEntries((prev) => {
-        const next = prev.filter((e) => e.dateIso !== dateIso);
-        if (user) {
-          writeJson(`w27_journal_entries_${user.id}`, next);
-        }
-        return next;
-      });
-    },
-    [user]
-  );
-
-  // Persist local states cleanly
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.profile, profile);
-  }, [profile]);
-
-  useEffect(() => {
-    const compact: Record<string, { isDone: boolean; notes: string }> = {};
-    for (const item of checklist) {
-      compact[item.itemKey] = { isDone: item.isDone, notes: item.notes };
-    }
-    writeJson(STORAGE_KEYS.checklist, compact);
-  }, [checklist]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.packing, packingItems);
-    const bagMap: Record<string, PackingItem['bag']> = {};
-    for (const item of packingItems) {
-      bagMap[item.title] = item.bag;
-    }
-    writeJson(STORAGE_KEYS.packingBagMap, bagMap);
-  }, [packingItems]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.expenses, expenses);
-  }, [expenses]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.fxRate, fxRate);
-  }, [fxRate]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.includeUsj, includeUsj);
-  }, [includeUsj]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.dayNotes, dayNotes);
-  }, [dayNotes]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.pollVotes, pollVotes);
-  }, [pollVotes]);
-
-  useEffect(() => {
-    writeJson(STORAGE_KEYS.localCohortMessages, localCohortMessages);
-  }, [localCohortMessages]);
-
-  // Fetch public cohort poll votes & messages + subscribe to Supabase Realtime
-  const fetchPublicCohortData = useCallback(async () => {
-    if (!isSupabaseConfigured || !supabase) return;
-    setPollLoading(true);
-    setCohortLoading(true);
-    try {
-      const [votesRes, msgsRes] = await Promise.all([
-        supabase
-          .from('w27_cohort_votes')
-          .select('*')
-          .eq('poll_key', JAN24_POLL_KEY)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('w27_cohort_messages')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(60),
-      ]);
-
-      if (!votesRes.error && votesRes.data) {
-        const mapped: PollVoteItem[] = votesRes.data
-          .filter(
-            (r) =>
-              r.option_key === 'usj' ||
-              r.option_key === 'nara' ||
-              r.option_key === 'west-kyoto'
-          )
-          .map((r) => ({
-            id: r.id,
-            pollKey: r.poll_key,
-            optionKey: r.option_key as PollOptionKey,
-            voterId: r.voter_id,
-            voterName: r.voter_name || 'Student',
-            createdAt: r.created_at,
-          }));
-        setPollVotes(mapped);
-      }
-
-      if (!msgsRes.error && msgsRes.data) {
-        const mappedMsgs: CohortMessageItem[] = msgsRes.data.map((r) => ({
-          id: r.id,
-          authorId: r.author_id,
-          authorName: r.author_name,
-          tag: normalizeCohortTag(r.tag),
-          body: r.body,
-          flightInfo: r.flight_info ?? '',
-          createdAt: r.created_at,
-          isLocalOnly: false,
-        }));
-        setCloudCohortMessages(mappedMsgs);
-      }
-    } catch {
-      // Gracefully continue with local state if cloud tables aren't live yet
-    } finally {
-      setPollLoading(false);
-      setCohortLoading(false);
-    }
-  }, []);
-
-  // Load personal data for an authenticated user (deduplicated + guarded by runCloudWrite watchdog)
-  const syncUserCloudData = useCallback(
-    async (signedInUser: User) => {
+  // Fetch group poll votes & board messages + subscribe to Realtime (only when signed in)
+  const fetchPublicCohortData = useCallback(
+    async (expectedUid?: string, expectedEpoch?: number) => {
       if (!isSupabaseConfigured || !supabase) return;
-      if (lastSyncedUserIdRef.current === signedInUser.id) return;
-      lastSyncedUserIdRef.current = signedInUser.id;
-      const client = supabase;
+      const uid = expectedUid ?? activeUserIdRef.current;
+      const epoch = expectedEpoch ?? sessionEpochRef.current;
+      if (!uid || !isCurrentSession(uid, epoch)) return;
 
-      await runCloudWrite(async () => {
-        // Ensure server-side group membership row exists for @cit.edu or invite-code users
-        try {
-          const pendingCode = window.localStorage.getItem('kansai27_pending_group_code') ?? '';
-          const metaCode =
-            typeof signedInUser.user_metadata?.invite_code === 'string'
-              ? signedInUser.user_metadata.invite_code
-              : '';
-          const joinCode = (pendingCode || metaCode).trim().toUpperCase();
-          await client.rpc('w27_join_group', { p_code: joinCode });
-          if (pendingCode) window.localStorage.removeItem('kansai27_pending_group_code');
-        } catch {
-          // Non-fatal if already a member or code not supplied
-        }
-
-        const [profileRes, checkRes, packRes, expRes, noteRes] = await Promise.all([
-          client.from('w27_profiles').select('*').eq('id', signedInUser.id).maybeSingle(),
-          client.from('w27_checklist_items').select('*').eq('user_id', signedInUser.id),
-          client
-            .from('w27_packing_items')
+      setPollLoading(true);
+      setCohortLoading(true);
+      try {
+        const [votesRes, msgsRes] = await Promise.all([
+          supabase
+            .from('w27_cohort_votes')
             .select('*')
-            .eq('user_id', signedInUser.id)
+            .eq('poll_key', JAN24_POLL_KEY)
             .order('created_at', { ascending: true }),
-          client
-            .from('w27_expenses')
+          supabase
+            .from('w27_cohort_messages')
             .select('*')
-            .eq('user_id', signedInUser.id)
-            .order('created_at', { ascending: false }),
-          client
-            .from('w27_day_notes')
-            .select('*')
-            .eq('user_id', signedInUser.id)
-            .order('created_at', { ascending: false }),
+            .order('created_at', { ascending: false })
+            .limit(60),
         ]);
 
-        if (!profileRes.error && profileRes.data) {
-          const p = profileRes.data;
-          setProfile({
-            displayName: p.display_name || signedInUser.email?.split('@')[0] || 'CIT-U Student',
-            university: p.university || 'CIT-U',
-            avatarColor: p.avatar_color || '#141413',
-            arrivalFlight: p.arrival_flight ?? '',
-            arrivalTime: p.arrival_time ?? '15:30',
-            departureFlight: p.departure_flight ?? '',
-            departureTime: p.departure_time ?? '16:45',
-          });
+        if (!isCurrentSession(uid, epoch)) return;
+
+        if (!votesRes.error && votesRes.data) {
+          const mapped: PollVoteItem[] = votesRes.data
+            .filter(
+              (r) =>
+                r.option_key === 'usj' ||
+                r.option_key === 'nara' ||
+                r.option_key === 'west-kyoto'
+            )
+            .map((r) => ({
+              id: r.id,
+              pollKey: r.poll_key,
+              optionKey: r.option_key as PollOptionKey,
+              voterId: r.voter_id,
+              voterName: r.voter_name || 'Student',
+              createdAt: r.created_at,
+            }));
+          setPollVotes(mapped);
+          writePrivateCacheDirect(uid, 'poll_votes', mapped);
         }
 
-        if (!checkRes.error && checkRes.data && checkRes.data.length > 0) {
-          const map = new Map(checkRes.data.map((row) => [row.item_key, row]));
-          setChecklist(
-            PRE_DEPARTURE_CHECKLIST.map((seed) => {
+        if (!msgsRes.error && msgsRes.data) {
+          const mappedMsgs: CohortMessageItem[] = msgsRes.data.map((r) => ({
+            id: r.id,
+            authorId: r.author_id,
+            authorName: r.author_name,
+            tag: normalizeCohortTag(r.tag),
+            body: r.body,
+            flightInfo: r.flight_info ?? '',
+            createdAt: r.created_at,
+            isLocalOnly: false,
+          }));
+          cloudCohortMessagesRef.current = mappedMsgs;
+          setCloudCohortMessages(mappedMsgs);
+        }
+      } catch {
+        // Gracefully continue with local state if offline
+      } finally {
+        if (isCurrentSession(uid, epoch)) {
+          setPollLoading(false);
+          setCohortLoading(false);
+        }
+      }
+    },
+    [isCurrentSession]
+  );
+
+  // Load strictly-isolated personal cloud data + cross-device private vault for signed-in user
+  const syncUserCloudData = useCallback(
+    async (signedInUser: User, epoch: number) => {
+      if (!isSupabaseConfigured || !supabase) return;
+      if (!isCurrentSession(signedInUser.id, epoch)) return;
+      const client = supabase;
+      const loose = asLooseClient();
+      const uid = signedInUser.id;
+
+      await runCloudWrite(
+        async () => {
+          // Ensure server-side group membership row exists for @cit.edu or invite-code users
+          try {
+            const pendingCode = window.localStorage.getItem(PENDING_GROUP_CODE_KEY) ?? '';
+            const metaCode =
+              typeof signedInUser.user_metadata?.invite_code === 'string'
+                ? signedInUser.user_metadata.invite_code
+                : '';
+            const joinCode = (pendingCode || metaCode).trim().toUpperCase();
+            await client.rpc('w27_join_group', { p_code: joinCode });
+            if (pendingCode) window.localStorage.removeItem(PENDING_GROUP_CODE_KEY);
+          } catch {
+            // Non-fatal if already a member or code not supplied
+          }
+
+          if (!isCurrentSession(uid, epoch)) return { error: null };
+
+          const vaultPromise: Promise<LooseRpcResult<Record<string, unknown>>> = loose
+            ? Promise.resolve(
+                loose
+                  .from('w27_user_private_state')
+                  .select('state_json, state_version, updated_at')
+                  .eq('user_id', uid)
+                  .maybeSingle()
+              ).catch(() => ({ data: null, error: { code: '42P01' }, status: 404 }))
+            : Promise.resolve({ data: null, error: { code: '42P01' }, status: 404 });
+
+          const [profileRes, checkRes, packRes, expRes, noteRes, vaultRes] = await Promise.all([
+            client.from('w27_profiles').select('*').eq('id', uid).maybeSingle(),
+            client.from('w27_checklist_items').select('*').eq('user_id', uid),
+            client
+              .from('w27_packing_items')
+              .select('*')
+              .eq('user_id', uid)
+              .order('created_at', { ascending: true }),
+            client
+              .from('w27_expenses')
+              .select('*')
+              .eq('user_id', uid)
+              .order('created_at', { ascending: false }),
+            client
+              .from('w27_day_notes')
+              .select('*')
+              .eq('user_id', uid)
+              .order('created_at', { ascending: false }),
+            vaultPromise,
+          ]);
+
+          if (!isCurrentSession(uid, epoch)) return { error: null };
+
+          // ALWAYS replace personal slices when cloud query succeeds (NEVER inherit previous user!)
+          if (!profileRes.error) {
+            const nextProfile: ProfileState = profileRes.data
+              ? {
+                  displayName: (
+                    profileRes.data.display_name ||
+                    signedInUser.email?.split('@')[0] ||
+                    'CIT-U Student'
+                  ).slice(0, 80),
+                  university: (profileRes.data.university || 'CIT-U').slice(0, 80),
+                  avatarColor: profileRes.data.avatar_color || '#141413',
+                  arrivalFlight: profileRes.data.arrival_flight ?? '',
+                  arrivalTime: profileRes.data.arrival_time ?? '15:30',
+                  departureFlight: profileRes.data.departure_flight ?? '',
+                  departureTime: profileRes.data.departure_time ?? '16:45',
+                }
+              : buildDefaultProfileForUser(signedInUser);
+            profileRef.current = nextProfile;
+            setProfile(nextProfile);
+            writePrivateCacheDirect(uid, 'profile', nextProfile);
+          }
+
+          if (!checkRes.error) {
+            const rows = checkRes.data ?? [];
+            const map = new Map(rows.map((row) => [row.item_key, row]));
+            const nextChecklist: ChecklistStateItem[] = PRE_DEPARTURE_CHECKLIST.map((seed) => {
               const match = map.get(seed.itemKey);
               return {
                 ...seed,
                 isDone: match ? Boolean(match.is_done) : false,
                 notes: match?.notes ?? '',
               };
-            })
-          );
-        }
+            });
+            checklistRef.current = nextChecklist;
+            setChecklist(nextChecklist);
+            writePrivateCacheDirect(uid, 'checklist', serializeChecklistCompact(nextChecklist));
+          }
 
-        if (!packRes.error && packRes.data && packRes.data.length > 0) {
-          const bagMap = readJson<Record<string, PackingItem['bag']>>(
-            STORAGE_KEYS.packingBagMap,
-            {}
-          );
-          setPackingItems(
-            packRes.data.map((row) => ({
-              id: row.id,
-              title: row.title,
-              category: normalizePackingCategory(row.category),
-              weightG: row.weight_g ?? 0,
-              bag: inferBagFromSeed(row.title, row.category, bagMap),
-              isPacked: Boolean(row.is_packed),
-              isEssential: Boolean(row.is_essential),
-              note: DEFAULT_PACKING_ITEMS.find((s) => s.title === row.title)?.note,
-            }))
-          );
-        }
+          if (!packRes.error) {
+            const rows = packRes.data ?? [];
+            const nextPacking: PackingItem[] =
+              rows.length > 0
+                ? (() => {
+                    const bagMap = readUserJson<Record<string, PackingItem['bag']>>(
+                      uid,
+                      'packing_bag_map',
+                      {}
+                    );
+                    return rows.map((row) => ({
+                      id: row.id,
+                      title: row.title,
+                      category: normalizePackingCategory(row.category),
+                      weightG: clampWeightG(row.weight_g ?? 0),
+                      bag: inferBagFromSeed(row.title, row.category, bagMap),
+                      isPacked: Boolean(row.is_packed),
+                      isEssential: Boolean(row.is_essential),
+                      note: DEFAULT_PACKING_ITEMS.find((s) => s.title === row.title)?.note,
+                    }));
+                  })()
+                : makeSeedPacking();
+            packingItemsRef.current = nextPacking;
+            setPackingItems(nextPacking);
+            writePrivateCacheDirect(uid, 'packing', nextPacking);
+            writePrivateCacheDirect(uid, 'packing_bag_map', serializePackingBagMap(nextPacking));
+          }
 
-        if (!expRes.error && expRes.data) {
-          setExpenses(
-            expRes.data.map((row) => ({
+          if (!expRes.error) {
+            const nextExpenses: ExpenseItem[] = (expRes.data ?? []).map((row) => ({
               id: row.id,
               title: row.title,
               category: normalizeExpenseCategory(row.category),
-              amountJpy: Number(row.amount_jpy ?? 0),
-              fxRate: Number(row.fx_rate ?? PROGRAM_INFO.defaultFxRate),
+              amountJpy: clampAmountJpy(row.amount_jpy ?? 0),
+              fxRate: clampFxRate(row.fx_rate ?? PROGRAM_INFO.defaultFxRate),
               spentDate: row.spent_date ?? '2027-01-17',
               paymentMethod: normalizePaymentMethod(row.payment_method),
               notes: row.notes ?? '',
               createdAt: row.created_at,
-            }))
-          );
-        }
+            }));
+            expensesRef.current = nextExpenses;
+            setExpenses(nextExpenses);
+            writePrivateCacheDirect(uid, 'expenses', nextExpenses);
+          }
 
-        if (!noteRes.error && noteRes.data) {
-          setDayNotes(
-            noteRes.data.map((row) => ({
+          if (!noteRes.error) {
+            const nextNotes: DayNoteItem[] = (noteRes.data ?? []).map((row) => ({
               id: row.id,
               tripDay: row.trip_day,
               title: row.title,
@@ -1009,16 +1219,197 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
               location: row.location ?? '',
               notes: row.notes ?? '',
               createdAt: row.created_at,
-            }))
-          );
-        }
+            }));
+            dayNotesRef.current = nextNotes;
+            setDayNotes(nextNotes);
+            writePrivateCacheDirect(uid, 'day_notes', nextNotes);
+          }
 
-        const firstErr =
-          profileRes.error ?? checkRes.error ?? packRes.error ?? expRes.error ?? noteRes.error;
-        return firstErr ? { error: firstErr } : { error: null };
-      });
+          // Cross-device private vault hydration (silent fallback if 004 migration not yet run)
+          if (vaultRes.error) {
+            if (isMissingTableError(vaultRes.error, vaultRes.status)) {
+              privateVaultCloudModeRef.current = 'local_only';
+              setPrivateVaultCloudMode('local_only');
+            }
+          } else {
+            privateVaultCloudModeRef.current = 'cloud';
+            setPrivateVaultCloudMode('cloud');
+            const cloudJson = vaultRes.data?.state_json;
+            if (cloudJson && typeof cloudJson === 'object' && !Array.isArray(cloudJson)) {
+              const snapshot = cloudJson as Record<string, unknown>;
+              applyUserVaultSnapshot(uid, snapshot);
+
+              if (Array.isArray(snapshot.journal_entries)) {
+                const validEntries = (snapshot.journal_entries as JournalEntry[]).filter(
+                  (j) => j && typeof j.dateIso === 'string' && typeof j.text === 'string'
+                );
+                journalEntriesRef.current = validEntries;
+                setJournalEntries(validEntries);
+              }
+              if (typeof snapshot.fx_rate === 'number') {
+                const clamped = clampFxRate(snapshot.fx_rate);
+                fxRateRef.current = clamped;
+                setFxRateState(clamped);
+              }
+              if (typeof snapshot.include_usj === 'boolean') {
+                includeUsjRef.current = snapshot.include_usj;
+                setIncludeUsjState(snapshot.include_usj);
+              }
+              emitVaultHydrated(uid);
+            } else {
+              // First login after 004 migration: push any existing local vault slices up once
+              const localSnap = collectUserVaultSnapshot(uid);
+              if (Object.keys(localSnap).length > 0) {
+                void pushPrivateVaultSnapshot(uid, epoch);
+              }
+            }
+          }
+
+          const firstErr =
+            profileRes.error ?? checkRes.error ?? packRes.error ?? expRes.error ?? noteRes.error;
+          return firstErr ? { error: firstErr } : { error: null };
+        },
+        { userId: uid, epoch }
+      );
     },
-    [runCloudWrite]
+    [isCurrentSession, pushPrivateVaultSnapshot, runCloudWrite]
+  );
+
+  // Activate a signed-in user session with full isolation, legacy migration, and epoch bump
+  const activateUserSession = useCallback(
+    (nextUser: User, options?: { forceReload?: boolean }) => {
+      if (!options?.forceReload && activeUserIdRef.current === nextUser.id) {
+        setUser(nextUser);
+        return;
+      }
+
+      sessionEpochRef.current += 1;
+      const epoch = sessionEpochRef.current;
+
+      resetCloudSyncTracker();
+      hydratedUserIdRef.current = null;
+      activeUserIdRef.current = nextUser.id;
+
+      // Migrate (if safe) and ALWAYS purge every legacy global key immediately
+      migrateLegacyStorageForUser(nextUser.id);
+
+      // Hydrate strictly from this user's isolated namespace (never global keys!)
+      const defaultProfile = buildDefaultProfileForUser(nextUser);
+      const savedProfile = readUserJson<Partial<ProfileState>>(nextUser.id, 'profile', {});
+      const nextProfile: ProfileState = {
+        ...defaultProfile,
+        ...savedProfile,
+        displayName: (savedProfile.displayName || defaultProfile.displayName).slice(0, 80),
+        university: (savedProfile.university || defaultProfile.university).slice(0, 80),
+      };
+      profileRef.current = nextProfile;
+      setProfile(nextProfile);
+
+      const savedChecklist = readUserJson<Record<string, { isDone: boolean; notes: string }>>(
+        nextUser.id,
+        'checklist',
+        {}
+      );
+      const nextChecklist = PRE_DEPARTURE_CHECKLIST.map((seed) => ({
+        ...seed,
+        isDone: Boolean(savedChecklist?.[seed.itemKey]?.isDone),
+        notes: savedChecklist?.[seed.itemKey]?.notes ?? '',
+      }));
+      checklistRef.current = nextChecklist;
+      setChecklist(nextChecklist);
+
+      const savedPacking = readUserJson<PackingItem[] | null>(nextUser.id, 'packing', null);
+      const nextPacking =
+        savedPacking && Array.isArray(savedPacking) && savedPacking.length > 0
+          ? savedPacking
+          : makeSeedPacking();
+      packingItemsRef.current = nextPacking;
+      setPackingItems(nextPacking);
+
+      const savedExpenses = readUserJson<ExpenseItem[]>(nextUser.id, 'expenses', []);
+      const nextExpenses = Array.isArray(savedExpenses) ? savedExpenses : [];
+      expensesRef.current = nextExpenses;
+      setExpenses(nextExpenses);
+
+      const savedFx = readUserJson<number>(nextUser.id, 'fx_rate', PROGRAM_INFO.defaultFxRate);
+      const nextFx = clampFxRate(savedFx);
+      fxRateRef.current = nextFx;
+      setFxRateState(nextFx);
+
+      const savedUsj = readUserJson<boolean>(nextUser.id, 'include_usj', false);
+      const nextUsj = Boolean(savedUsj);
+      includeUsjRef.current = nextUsj;
+      setIncludeUsjState(nextUsj);
+
+      const savedDayNotes = readUserJson<DayNoteItem[]>(nextUser.id, 'day_notes', []);
+      const nextNotes = Array.isArray(savedDayNotes) ? savedDayNotes : [];
+      dayNotesRef.current = nextNotes;
+      setDayNotes(nextNotes);
+
+      const savedJournal = readUserJson<JournalEntry[]>(nextUser.id, 'journal_entries', []);
+      const nextJournal = Array.isArray(savedJournal) ? savedJournal : [];
+      journalEntriesRef.current = nextJournal;
+      setJournalEntries(nextJournal);
+
+      const savedVotes = readUserJson<PollVoteItem[]>(nextUser.id, 'poll_votes', []);
+      setPollVotes(Array.isArray(savedVotes) ? savedVotes : []);
+
+      const savedLocalMsgs = readUserJson<CohortMessageItem[]>(
+        nextUser.id,
+        'local_cohort_messages',
+        []
+      );
+      const nextLocalMsgs = Array.isArray(savedLocalMsgs) ? savedLocalMsgs : [];
+      localCohortMessagesRef.current = nextLocalMsgs;
+      setLocalCohortMessages(nextLocalMsgs);
+
+      cloudCohortMessagesRef.current = [];
+      setCloudCohortMessages([]);
+      groupSplitsRef.current = [];
+      setGroupSplits([]);
+      setRawGroupCheckins([]);
+
+      hydratedUserIdRef.current = nextUser.id;
+      setUser(nextUser);
+      setAuthNotice(null);
+      emitVaultHydrated(nextUser.id);
+
+      void syncUserCloudData(nextUser, epoch);
+    },
+    [resetCloudSyncTracker, syncUserCloudData]
+  );
+
+  // Deactivate current user session cleanly, wiping memory and optionally device cache
+  const deactivateUserSession = useCallback(
+    (options?: { purgeDevice?: boolean }) => {
+      const prevUid = activeUserIdRef.current;
+      sessionEpochRef.current += 1;
+      activeUserIdRef.current = null;
+      hydratedUserIdRef.current = null;
+      resetCloudSyncTracker();
+
+      if (options?.purgeDevice) {
+        purgeUserLocalData(prevUid ?? '');
+      }
+
+      resetAllInMemoryState();
+      setUser(null);
+      setAuthModalOpen(false);
+      setCommandPaletteOpen(false);
+      setPrintSheetOpen(false);
+      setFlywireDrawerOpen(false);
+      setAssistantOpen(false);
+      setAssistantPrefill(null);
+      setAssistantIntent(null);
+      setSimulatedOsakaDay(null);
+      setGetMeHomeOpen(false);
+      setCheckpointDeckOpen(false);
+      setReportModalOpen(false);
+      setPresentationCoachOpen(false);
+      setSyncStatus('local');
+      emitVaultHydrated(null);
+    },
+    [resetAllInMemoryState, resetCloudSyncTracker]
   );
 
   // Detect Supabase auth callback error params (e.g. otp_expired / Outlook Safe Links pre-scan)
@@ -1053,7 +1444,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Init auth session listener
+  // Init auth session listener + cross-tab account switch guard
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setAuthLoading(false);
@@ -1069,12 +1460,11 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       .then(({ data }) => {
         if (!mounted) return;
         const sessionUser = data.session?.user ?? null;
-        setUser(sessionUser);
         setAuthLoading(false);
         if (sessionUser) {
-          void syncUserCloudData(sessionUser);
+          activateUserSession(sessionUser);
         } else {
-          setSyncStatus('local');
+          deactivateUserSession({ purgeDevice: false });
         }
       })
       .catch(() => {
@@ -1087,49 +1477,62 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     } = client.auth.onAuthStateChange((_event, session) => {
       if (!mounted) return;
       const nextUser = session?.user ?? null;
-      setUser(nextUser);
       setAuthLoading(false);
       if (nextUser) {
-        setAuthNotice(null);
-        void syncUserCloudData(nextUser);
+        activateUserSession(nextUser);
       } else {
-        resetCloudSyncTracker();
-        setCloudCohortMessages([]);
-        setPollVotes([]);
-        setGroupSplits([]);
-        setRawGroupCheckins([]);
-        setJournalEntries([]);
-        setSyncStatus('local');
+        deactivateUserSession({ purgeDevice: true });
       }
     });
+
+    // Cross-tab account switch / sign-out guard on Supabase auth key
+    const handleStorageEvent = (event: StorageEvent) => {
+      if (!mounted) return;
+      if (event.key !== null && event.key !== AUTH_STORAGE_KEY) return;
+      void client.auth.getSession().then(({ data }) => {
+        if (!mounted) return;
+        const nextUser = data.session?.user ?? null;
+        if (!nextUser) {
+          if (activeUserIdRef.current !== null) {
+            deactivateUserSession({ purgeDevice: true });
+          }
+        } else if (activeUserIdRef.current !== nextUser.id) {
+          activateUserSession(nextUser, { forceReload: true });
+        }
+      });
+    };
+    window.addEventListener('storage', handleStorageEvent);
 
     return () => {
       mounted = false;
       subscription.unsubscribe();
+      window.removeEventListener('storage', handleStorageEvent);
     };
-  }, [resetCloudSyncTracker, syncUserCloudData]);
+  }, [activateUserSession, deactivateUserSession]);
 
   // Fetch group poll votes & board messages + subscribe to Realtime ONLY when signed in
   useEffect(() => {
     if (!user || !isSupabaseConfigured || !supabase) return;
     const client = supabase;
+    const uid = user.id;
+    const epoch = sessionEpochRef.current;
 
-    void fetchPublicCohortData();
+    void fetchPublicCohortData(uid, epoch);
 
     const channel = client
-      .channel('w27-cohort-realtime')
+      .channel(`w27-cohort-realtime-${uid.slice(0, 8)}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'w27_cohort_votes' },
         () => {
-          void fetchPublicCohortData();
+          void fetchPublicCohortData(uid, epoch);
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'w27_cohort_messages' },
         () => {
-          void fetchPublicCohortData();
+          void fetchPublicCohortData(uid, epoch);
         }
       )
       .subscribe();
@@ -1137,27 +1540,32 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       void client.removeChannel(channel);
     };
-  }, [fetchPublicCohortData, user]);
+  }, [fetchPublicCohortData, user?.id]);
 
   // Pack C: Fetch 12-Student Group Splits & Check-Ins + Realtime ONLY when signed in,
-  // with silent zero-error fallback to per-user localStorage if 003 SQL migration isn't run yet.
+  // with silent zero-error fallback to per-user isolated storage if 003 SQL migration isn't run yet.
   const fetchPackCMultiplayer = useCallback(
     async (
       signedInUser: User,
+      epoch: number,
       opts?: { splitsOnly?: boolean; checkinsOnly?: boolean }
     ): Promise<{ splitsCloud: boolean; checkinsCloud: boolean }> => {
+      const uid = signedInUser.id;
+      if (!isCurrentSession(uid, epoch)) {
+        return { splitsCloud: false, checkinsCloud: false };
+      }
+
       if (!isSupabaseConfigured || !supabase) {
         if (!opts?.checkinsOnly) {
           setGroupSplitsSyncMode('local_preview');
-          const savedSplits = readJson<GroupSplitItem[]>(getLocalSplitsKey(signedInUser.id), []);
-          setGroupSplits(Array.isArray(savedSplits) ? savedSplits : []);
+          const savedSplits = readUserJson<GroupSplitItem[]>(uid, 'group_splits_local', []);
+          const cleanSplits = Array.isArray(savedSplits) ? savedSplits : [];
+          groupSplitsRef.current = cleanSplits;
+          setGroupSplits(cleanSplits);
         }
         if (!opts?.splitsOnly) {
           setCheckinsSyncMode('local_preview');
-          const savedCheckins = readJson<GroupCheckInItem[]>(
-            getLocalCheckinsKey(signedInUser.id),
-            []
-          );
+          const savedCheckins = readUserJson<GroupCheckInItem[]>(uid, 'checkins_local', []);
           const nowMs = Date.now();
           setRawGroupCheckins(
             Array.isArray(savedCheckins)
@@ -1181,15 +1589,16 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             .order('created_at', { ascending: false })
             .limit(120);
 
+          if (!isCurrentSession(uid, epoch)) return;
+
           if (res.error) {
             if (isMissingTableError(res.error, res.status)) {
               splitsCloud = false;
               setGroupSplitsSyncMode('local_preview');
-              const localSaved = readJson<GroupSplitItem[]>(
-                getLocalSplitsKey(signedInUser.id),
-                []
-              );
-              setGroupSplits(Array.isArray(localSaved) ? localSaved : []);
+              const localSaved = readUserJson<GroupSplitItem[]>(uid, 'group_splits_local', []);
+              const cleanSplits = Array.isArray(localSaved) ? localSaved : [];
+              groupSplitsRef.current = cleanSplits;
+              setGroupSplits(cleanSplits);
             }
             return;
           }
@@ -1201,7 +1610,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             createdBy: row.created_by,
             title: row.title,
             paidByName: row.paid_by_name,
-            amountJpy: Number(row.amount_jpy ?? 0),
+            amountJpy: clampAmountJpy(row.amount_jpy ?? 0),
             participants: Array.isArray(row.participants) ? row.participants : [],
             spentDate: row.spent_date ?? row.created_at.slice(0, 10),
             notes: row.notes ?? '',
@@ -1209,12 +1618,16 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             createdAt: row.created_at,
             isLocalOnly: false,
           }));
+          groupSplitsRef.current = mapped;
           setGroupSplits(mapped);
         } catch {
+          if (!isCurrentSession(uid, epoch)) return;
           splitsCloud = false;
           setGroupSplitsSyncMode('local_preview');
-          const localSaved = readJson<GroupSplitItem[]>(getLocalSplitsKey(signedInUser.id), []);
-          setGroupSplits(Array.isArray(localSaved) ? localSaved : []);
+          const localSaved = readUserJson<GroupSplitItem[]>(uid, 'group_splits_local', []);
+          const cleanSplits = Array.isArray(localSaved) ? localSaved : [];
+          groupSplitsRef.current = cleanSplits;
+          setGroupSplits(cleanSplits);
         }
       };
 
@@ -1229,14 +1642,13 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             .order('updated_at', { ascending: false })
             .limit(40);
 
+          if (!isCurrentSession(uid, epoch)) return;
+
           if (res.error) {
             if (isMissingTableError(res.error, res.status)) {
               checkinsCloud = false;
               setCheckinsSyncMode('local_preview');
-              const localSaved = readJson<GroupCheckInItem[]>(
-                getLocalCheckinsKey(signedInUser.id),
-                []
-              );
+              const localSaved = readUserJson<GroupCheckInItem[]>(uid, 'checkins_local', []);
               const nowMs = Date.now();
               setRawGroupCheckins(
                 Array.isArray(localSaved)
@@ -1263,12 +1675,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           setRawGroupCheckins(mapped);
           setCheckinNowMs(Date.now());
         } catch {
+          if (!isCurrentSession(uid, epoch)) return;
           checkinsCloud = false;
           setCheckinsSyncMode('local_preview');
-          const localSaved = readJson<GroupCheckInItem[]>(
-            getLocalCheckinsKey(signedInUser.id),
-            []
-          );
+          const localSaved = readUserJson<GroupCheckInItem[]>(uid, 'checkins_local', []);
           const nowMs = Date.now();
           setRawGroupCheckins(
             Array.isArray(localSaved)
@@ -1282,11 +1692,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       await Promise.all([loadSplits(), loadCheckins()]);
       return { splitsCloud, checkinsCloud };
     },
-    []
+    [isCurrentSession]
   );
 
   useEffect(() => {
     if (!user) {
+      groupSplitsRef.current = [];
       setGroupSplits([]);
       setRawGroupCheckins([]);
       return;
@@ -1295,18 +1706,21 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     let activeChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     const client = supabase;
+    const currentUser = user;
+    const epoch = sessionEpochRef.current;
 
-    void fetchPackCMultiplayer(user).then(({ splitsCloud, checkinsCloud }) => {
+    void fetchPackCMultiplayer(currentUser, epoch).then(({ splitsCloud, checkinsCloud }) => {
       if (cancelled || !client || !isSupabaseConfigured) return;
+      if (!isCurrentSession(currentUser.id, epoch)) return;
       if (!splitsCloud && !checkinsCloud) return;
 
-      let channel = client.channel('w27-packc-realtime');
+      let channel = client.channel(`w27-packc-realtime-${currentUser.id.slice(0, 8)}`);
       if (splitsCloud) {
         channel = channel.on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'w27_group_splits' },
           () => {
-            void fetchPackCMultiplayer(user, { splitsOnly: true });
+            void fetchPackCMultiplayer(currentUser, epoch, { splitsOnly: true });
           }
         );
       }
@@ -1315,7 +1729,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'w27_checkins' },
           () => {
-            void fetchPackCMultiplayer(user, { checkinsOnly: true });
+            void fetchPackCMultiplayer(currentUser, epoch, { checkinsOnly: true });
           }
         );
       }
@@ -1328,7 +1742,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         void client.removeChannel(activeChannel);
       }
     };
-  }, [fetchPackCMultiplayer, user]);
+  }, [fetchPackCMultiplayer, isCurrentSession, user?.id]);
 
   // Periodically prune expired check-ins reactively every 30s while active
   useEffect(() => {
@@ -1366,7 +1780,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         options: {
           emailRedirectTo: window.location.origin,
           data: {
-            display_name: displayName.trim() || normalizedEmail.split('@')[0],
+            display_name: (displayName.trim() || normalizedEmail.split('@')[0]).slice(0, 80),
             university: 'CIT-U',
             invite_code: normalizedCode || (isCitu ? 'WINTER2027' : undefined),
           },
@@ -1375,7 +1789,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       if (error) return { error: error.message };
       if (normalizedCode) {
         try {
-          window.localStorage.setItem('kansai27_pending_group_code', normalizedCode);
+          window.localStorage.setItem(PENDING_GROUP_CODE_KEY, normalizedCode);
         } catch {
           // ignore
         }
@@ -1383,13 +1797,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       if (data.session) {
         try {
           await supabase.rpc('w27_join_group', { p_code: normalizedCode || '' });
-          window.localStorage.removeItem('kansai27_pending_group_code');
+          window.localStorage.removeItem(PENDING_GROUP_CODE_KEY);
         } catch {
           // Handled again inside syncUserCloudData
         }
-      }
-      if (displayName.trim()) {
-        setProfile((prev) => ({ ...prev, displayName: displayName.trim() }));
       }
       return {
         error: null,
@@ -1409,64 +1820,125 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    resetCloudSyncTracker();
+    deactivateUserSession({ purgeDevice: true });
     if (supabase) {
       try {
         await supabase.auth.signOut();
       } catch {
-        // Proceed with local cleanup even if network sign-out fails
+        // Proceed cleanly even if network sign-out fails
       }
     }
-    try {
-      window.sessionStorage.removeItem('kansai27_assistant_chat_v1');
-    } catch {
-      // ignore
-    }
-    setUser(null);
-    setAuthModalOpen(false);
-    setAssistantOpen(false);
-    setAssistantPrefill(null);
-    setAssistantIntent(null);
-    setSimulatedOsakaDay(null);
-    setGetMeHomeOpen(false);
-    setCheckpointDeckOpen(false);
-    setReportModalOpen(false);
-    setPresentationCoachOpen(false);
-    setJournalEntries([]);
-    setGroupSplits([]);
-    setRawGroupCheckins([]);
-    setCloudCohortMessages([]);
-    setPollVotes([]);
-    setSyncStatus('local');
-  }, [resetCloudSyncTracker]);
+  }, [deactivateUserSession]);
 
   const updateProfile = useCallback(
     async (patch: Partial<ProfileState>) => {
-      const merged: ProfileState = { ...profileRef.current, ...patch };
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const merged: ProfileState = {
+        ...profileRef.current,
+        ...patch,
+        displayName: (patch.displayName ?? profileRef.current.displayName).trim().slice(0, 80) || 'CIT-U Student',
+        university: (patch.university ?? profileRef.current.university).trim().slice(0, 80) || 'CIT-U',
+        arrivalFlight: (patch.arrivalFlight ?? profileRef.current.arrivalFlight).trim().slice(0, 24),
+        arrivalTime: (patch.arrivalTime ?? profileRef.current.arrivalTime).trim().slice(0, 12),
+        departureFlight: (patch.departureFlight ?? profileRef.current.departureFlight).trim().slice(0, 24),
+        departureTime: (patch.departureTime ?? profileRef.current.departureTime).trim().slice(0, 12),
+      };
       profileRef.current = merged;
       setProfile(merged);
-      if (user && supabase) {
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'profile', merged);
+      }
+
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        await runCloudWrite(() =>
-          client.from('w27_profiles').upsert({
-            id: userId,
-            display_name: merged.displayName,
-            university: merged.university,
-            avatar_color: merged.avatarColor,
-            arrival_flight: merged.arrivalFlight || null,
-            arrival_time: merged.arrivalTime || null,
-            departure_flight: merged.departureFlight || null,
-            departure_time: merged.departureTime || null,
-            updated_at: new Date().toISOString(),
-          })
+        await runCloudWrite(
+          () =>
+            client.from('w27_profiles').upsert({
+              id: uid,
+              display_name: merged.displayName,
+              university: merged.university,
+              avatar_color: merged.avatarColor,
+              arrival_flight: merged.arrivalFlight || null,
+              arrival_time: merged.arrivalTime || null,
+              departure_flight: merged.departureFlight || null,
+              departure_time: merged.departureTime || null,
+              updated_at: new Date().toISOString(),
+            }),
+          { userId: uid, epoch }
         );
       }
     },
-    [runCloudWrite, user]
+    [runCloudWrite]
   );
 
+  // Nightly Voice Journal actions (strictly per-user + cloud vault synced)
+  const saveJournalEntry = useCallback((entry: Omit<JournalEntry, 'updatedAt'>) => {
+    const uid = activeUserIdRef.current;
+    if (!uid) return;
+    const cleanText = entry.text.trim().slice(0, 4000);
+    if (!cleanText) return;
+    const updated: JournalEntry = {
+      ...entry,
+      text: cleanText,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = [
+      ...journalEntriesRef.current.filter((e) => e.dateIso !== entry.dateIso),
+      updated,
+    ].sort((a, b) => a.dateIso.localeCompare(b.dateIso));
+    journalEntriesRef.current = next;
+    setJournalEntries(next);
+    if (hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'journal_entries', next);
+    }
+  }, []);
+
+  const deleteJournalEntry = useCallback((dateIso: string) => {
+    const uid = activeUserIdRef.current;
+    if (!uid) return;
+    const next = journalEntriesRef.current.filter((e) => e.dateIso !== dateIso);
+    journalEntriesRef.current = next;
+    setJournalEntries(next);
+    if (hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'journal_entries', next);
+    }
+  }, []);
+
   // Checklist actions
+  const persistChecklistMutation = useCallback(
+    (snapshot: ChecklistStateItem, nextList: ChecklistStateItem[]) => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      checklistRef.current = nextList;
+      setChecklist(nextList);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'checklist', serializeChecklistCompact(nextList));
+      }
+      if (uid && supabase) {
+        const client = supabase;
+        void runCloudWrite(
+          () =>
+            client.from('w27_checklist_items').upsert(
+              {
+                user_id: uid,
+                item_key: snapshot.itemKey,
+                title: snapshot.title.slice(0, 160),
+                category: snapshot.category,
+                due_date: snapshot.dueDateIso,
+                is_done: snapshot.isDone,
+                notes: snapshot.notes ? snapshot.notes.slice(0, 1000) : null,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'user_id,item_key' }
+            ),
+          { userId: uid, epoch }
+        );
+      }
+    },
+    [runCloudWrite]
+  );
+
   const toggleChecklistItem = useCallback(
     (itemKey: string) => {
       const existing = checklistRef.current.find((item) => item.itemKey === itemKey);
@@ -1475,30 +1947,9 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       const nextList = checklistRef.current.map((item) =>
         item.itemKey === itemKey ? snapshot : item
       );
-      checklistRef.current = nextList;
-      setChecklist(nextList);
-
-      if (user && supabase) {
-        const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_checklist_items').upsert(
-            {
-              user_id: userId,
-              item_key: snapshot.itemKey,
-              title: snapshot.title,
-              category: snapshot.category,
-              due_date: snapshot.dueDateIso,
-              is_done: snapshot.isDone,
-              notes: snapshot.notes || null,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,item_key' }
-          )
-        );
-      }
+      persistChecklistMutation(snapshot, nextList);
     },
-    [runCloudWrite, user]
+    [persistChecklistMutation]
   );
 
   const setChecklistItemDone = useCallback(
@@ -1509,181 +1960,162 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       const nextList = checklistRef.current.map((item) =>
         item.itemKey === itemKey ? snapshot : item
       );
-      checklistRef.current = nextList;
-      setChecklist(nextList);
-
-      if (user && supabase) {
-        const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_checklist_items').upsert(
-            {
-              user_id: userId,
-              item_key: snapshot.itemKey,
-              title: snapshot.title,
-              category: snapshot.category,
-              due_date: snapshot.dueDateIso,
-              is_done: snapshot.isDone,
-              notes: snapshot.notes || null,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,item_key' }
-          )
-        );
-      }
+      persistChecklistMutation(snapshot, nextList);
     },
-    [runCloudWrite, user]
+    [persistChecklistMutation]
   );
 
   const updateChecklistNote = useCallback(
     (itemKey: string, note: string) => {
       const existing = checklistRef.current.find((item) => item.itemKey === itemKey);
       if (!existing) return;
-      const snapshot: ChecklistStateItem = { ...existing, notes: note };
+      const snapshot: ChecklistStateItem = { ...existing, notes: note.slice(0, 1000) };
       const nextList = checklistRef.current.map((item) =>
         item.itemKey === itemKey ? snapshot : item
       );
-      checklistRef.current = nextList;
-      setChecklist(nextList);
-
-      if (user && supabase) {
-        const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_checklist_items').upsert(
-            {
-              user_id: userId,
-              item_key: snapshot.itemKey,
-              title: snapshot.title,
-              category: snapshot.category,
-              due_date: snapshot.dueDateIso,
-              is_done: snapshot.isDone,
-              notes: snapshot.notes || null,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,item_key' }
-          )
-        );
-      }
+      persistChecklistMutation(snapshot, nextList);
     },
-    [runCloudWrite, user]
+    [persistChecklistMutation]
   );
 
   // Packing actions
+  const persistLocalPacking = useCallback((uid: string | null, nextList: PackingItem[]) => {
+    packingItemsRef.current = nextList;
+    setPackingItems(nextList);
+    if (uid && hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'packing', nextList);
+      writeUserJson(uid, 'packing_bag_map', serializePackingBagMap(nextList));
+    }
+  }, []);
+
   const togglePackingItem = useCallback(
     (id: string) => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
       const existing = packingItemsRef.current.find((item) => item.id === id);
       if (!existing) return;
       const snap: PackingItem = { ...existing, isPacked: !existing.isPacked };
       const nextList = packingItemsRef.current.map((item) => (item.id === id ? snap : item));
-      packingItemsRef.current = nextList;
-      setPackingItems(nextList);
+      persistLocalPacking(uid, nextList);
 
-      if (user && supabase) {
+      if (uid && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
           snap.id
         );
         if (isUuid) {
           const client = supabase;
-          const userId = user.id;
-          void runCloudWrite(() =>
-            client
-              .from('w27_packing_items')
-              .update({ is_packed: snap.isPacked })
-              .eq('id', snap.id)
-              .eq('user_id', userId)
+          void runCloudWrite(
+            () =>
+              client
+                .from('w27_packing_items')
+                .update({ is_packed: snap.isPacked })
+                .eq('id', snap.id)
+                .eq('user_id', uid),
+            { userId: uid, epoch }
           );
         }
       }
     },
-    [runCloudWrite, user]
+    [persistLocalPacking, runCloudWrite]
   );
 
   const togglePackingEssential = useCallback(
     (id: string) => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
       const existing = packingItemsRef.current.find((item) => item.id === id);
       if (!existing) return;
       const snap: PackingItem = { ...existing, isEssential: !existing.isEssential };
       const nextList = packingItemsRef.current.map((item) => (item.id === id ? snap : item));
-      packingItemsRef.current = nextList;
-      setPackingItems(nextList);
+      persistLocalPacking(uid, nextList);
 
-      if (user && supabase) {
+      if (uid && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
           snap.id
         );
         if (isUuid) {
           const client = supabase;
-          const userId = user.id;
-          void runCloudWrite(() =>
-            client
-              .from('w27_packing_items')
-              .update({ is_essential: snap.isEssential })
-              .eq('id', snap.id)
-              .eq('user_id', userId)
+          void runCloudWrite(
+            () =>
+              client
+                .from('w27_packing_items')
+                .update({ is_essential: snap.isEssential })
+                .eq('id', snap.id)
+                .eq('user_id', uid),
+            { userId: uid, epoch }
           );
         }
       }
     },
-    [runCloudWrite, user]
+    [persistLocalPacking, runCloudWrite]
   );
 
   const addPackingItem = useCallback(
     (input: NewPackingInput): string => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const title = input.title.trim().slice(0, 160);
+      if (!title) return '';
       const id = makeUuid();
       const newItem: PackingItem = {
         id,
-        title: input.title.trim(),
-        category: input.category,
-        weightG: Math.max(0, Math.round(input.weightG || 0)),
-        bag: input.bag,
+        title,
+        category: normalizePackingCategory(input.category),
+        weightG: clampWeightG(input.weightG),
+        bag: input.bag === 'carry-on' ? 'carry-on' : 'check-in',
         isPacked: false,
         isEssential: Boolean(input.isEssential),
-        note: input.note?.trim() || undefined,
+        note: input.note?.trim().slice(0, 240) || undefined,
       };
-      if (!newItem.title) return '';
-      setPackingItems((prev) => [newItem, ...prev]);
+      const nextList = [newItem, ...packingItemsRef.current];
+      persistLocalPacking(uid, nextList);
 
-      if (user && supabase) {
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_packing_items').insert({
-            id: newItem.id,
-            user_id: userId,
-            title: newItem.title,
-            category: newItem.category,
-            weight_g: newItem.weightG,
-            is_packed: false,
-            is_essential: newItem.isEssential,
-          })
+        void runCloudWrite(
+          () =>
+            client.from('w27_packing_items').insert({
+              id: newItem.id,
+              user_id: uid,
+              title: newItem.title,
+              category: newItem.category,
+              weight_g: newItem.weightG,
+              is_packed: false,
+              is_essential: newItem.isEssential,
+            }),
+          { userId: uid, epoch }
         );
       }
       return id;
     },
-    [runCloudWrite, user]
+    [persistLocalPacking, runCloudWrite]
   );
 
   const deletePackingItem = useCallback(
     (id: string) => {
-      setPackingItems((prev) => prev.filter((item) => item.id !== id));
-      if (user && supabase) {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const nextList = packingItemsRef.current.filter((item) => item.id !== id);
+      persistLocalPacking(uid, nextList);
+
+      if (uid && supabase) {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
         if (isUuid) {
           const client = supabase;
-          const userId = user.id;
-          void runCloudWrite(() =>
-            client.from('w27_packing_items').delete().eq('id', id).eq('user_id', userId)
+          void runCloudWrite(
+            () => client.from('w27_packing_items').delete().eq('id', id).eq('user_id', uid),
+            { userId: uid, epoch }
           );
         }
       }
     },
-    [runCloudWrite, user]
+    [persistLocalPacking, runCloudWrite]
   );
 
   const resetPackingItems = useCallback(() => {
-    setPackingItems(SEED_PACKING.map((item) => ({ ...item, isPacked: false })));
-  }, []);
+    const uid = activeUserIdRef.current;
+    persistLocalPacking(uid, makeSeedPacking());
+  }, [persistLocalPacking]);
 
   // Track browser online/offline state
   useEffect(() => {
@@ -1707,13 +2139,19 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     setLiveFxLoading(true);
     try {
       const data = await fetchLiveJpyToPhp(true);
+      const uid = activeUserIdRef.current;
       if (data) {
         setLiveFxRate(data.rate);
         setLiveFxUpdatedAt(data.fetchedAt);
-        const hasManual = readJson<boolean>(STORAGE_KEYS.fxManual, false);
+        const hasManual = readUserJson<boolean>(uid, 'fx_manual', false);
         if (applyImmediately || !hasManual) {
-          setFxRateState(data.rate);
-          if (applyImmediately) writeJson(STORAGE_KEYS.fxManual, false);
+          const nextRate = clampFxRate(data.rate);
+          fxRateRef.current = nextRate;
+          setFxRateState(nextRate);
+          if (uid && hydratedUserIdRef.current === uid) {
+            writeUserJson(uid, 'fx_rate', nextRate);
+            if (applyImmediately) writeUserJson(uid, 'fx_manual', false);
+          }
         }
       }
     } finally {
@@ -1724,146 +2162,197 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     let active = true;
+    const uid = user.id;
 
     void fetchOsakaWeather(false).then((data) => {
       if (active && data) setLiveWeather(data);
     });
 
     void fetchLiveJpyToPhp(false).then((data) => {
-      if (!active || !data) return;
+      if (!active || !data || activeUserIdRef.current !== uid) return;
       setLiveFxRate(data.rate);
       setLiveFxUpdatedAt(data.fetchedAt);
-      const hasManual = readJson<boolean>(STORAGE_KEYS.fxManual, false);
+      const hasManual = readUserJson<boolean>(uid, 'fx_manual', false);
       if (!hasManual) {
-        setFxRateState(data.rate);
+        const nextRate = clampFxRate(data.rate);
+        fxRateRef.current = nextRate;
+        setFxRateState(nextRate);
       }
     });
 
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.id]);
 
   // Budget & Expense actions
   const setFxRate = useCallback((rate: number) => {
-    if (Number.isFinite(rate) && rate > 0.05 && rate < 5) {
-      setFxRateState(Number(rate.toFixed(4)));
-      writeJson(STORAGE_KEYS.fxManual, true);
+    if (!Number.isFinite(rate) || rate < 0.05 || rate > 5) return;
+    const nextRate = clampFxRate(rate);
+    fxRateRef.current = nextRate;
+    setFxRateState(nextRate);
+    const uid = activeUserIdRef.current;
+    if (uid && hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'fx_rate', nextRate);
+      writeUserJson(uid, 'fx_manual', true);
     }
   }, []);
 
   const setIncludeUsj = useCallback((include: boolean) => {
-    setIncludeUsjState(include);
+    const next = Boolean(include);
+    includeUsjRef.current = next;
+    setIncludeUsjState(next);
+    const uid = activeUserIdRef.current;
+    if (uid && hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'include_usj', next);
+    }
   }, []);
 
   const addExpense = useCallback(
     (input: NewExpenseInput): string => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const title = input.title.trim().slice(0, 160);
+      const amountJpy = clampAmountJpy(input.amountJpy);
+      if (!title || amountJpy <= 0) return '';
+
       const id = makeUuid();
       const createdAt = new Date().toISOString();
       const newExpense: ExpenseItem = {
         id,
-        title: input.title.trim(),
-        category: input.category,
-        amountJpy: Math.max(0, Number(input.amountJpy) || 0),
-        fxRate: input.fxRate ?? fxRate,
-        spentDate: input.spentDate || '2027-01-17',
-        paymentMethod: input.paymentMethod,
-        notes: input.notes?.trim() ?? '',
+        title,
+        category: normalizeExpenseCategory(input.category),
+        amountJpy,
+        fxRate: clampFxRate(input.fxRate ?? fxRateRef.current),
+        spentDate: (input.spentDate || '2027-01-17').slice(0, 20),
+        paymentMethod: normalizePaymentMethod(input.paymentMethod),
+        notes: (input.notes ?? '').trim().slice(0, 500),
         createdAt,
       };
-      if (!newExpense.title || newExpense.amountJpy <= 0) return '';
 
-      setExpenses((prev) => [newExpense, ...prev]);
+      const nextList = [newExpense, ...expensesRef.current];
+      expensesRef.current = nextList;
+      setExpenses(nextList);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'expenses', nextList);
+      }
 
-      if (user && supabase) {
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_expenses').insert({
-            id: newExpense.id,
-            user_id: userId,
-            title: newExpense.title,
-            category: newExpense.category,
-            amount_jpy: newExpense.amountJpy,
-            fx_rate: newExpense.fxRate,
-            spent_date: newExpense.spentDate,
-            payment_method: newExpense.paymentMethod,
-            notes: newExpense.notes || null,
-          })
+        void runCloudWrite(
+          () =>
+            client.from('w27_expenses').insert({
+              id: newExpense.id,
+              user_id: uid,
+              title: newExpense.title,
+              category: newExpense.category,
+              amount_jpy: newExpense.amountJpy,
+              fx_rate: newExpense.fxRate,
+              spent_date: newExpense.spentDate,
+              payment_method: newExpense.paymentMethod,
+              notes: newExpense.notes || null,
+            }),
+          { userId: uid, epoch }
         );
       }
       return id;
     },
-    [fxRate, runCloudWrite, user]
+    [runCloudWrite]
   );
 
   const deleteExpense = useCallback(
     (id: string) => {
-      setExpenses((prev) => prev.filter((item) => item.id !== id));
-      if (user && supabase) {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const nextList = expensesRef.current.filter((item) => item.id !== id);
+      expensesRef.current = nextList;
+      setExpenses(nextList);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'expenses', nextList);
+      }
+
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_expenses').delete().eq('id', id).eq('user_id', userId)
+        void runCloudWrite(
+          () => client.from('w27_expenses').delete().eq('id', id).eq('user_id', uid),
+          { userId: uid, epoch }
         );
       }
     },
-    [runCloudWrite, user]
+    [runCloudWrite]
   );
 
   // Day Notes actions
   const addDayNote = useCallback(
     (input: NewDayNoteInput): string => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const title = input.title.trim().slice(0, 160);
+      if (!title) return '';
+
       const id = makeUuid();
       const createdAt = new Date().toISOString();
       const newNote: DayNoteItem = {
         id,
-        tripDay: input.tripDay,
-        title: input.title.trim(),
-        timeSlot: input.timeSlot?.trim() ?? '',
-        location: input.location?.trim() ?? '',
-        notes: input.notes?.trim() ?? '',
+        tripDay: (input.tripDay || '2027-01-17').slice(0, 20),
+        title,
+        timeSlot: (input.timeSlot ?? '').trim().slice(0, 40),
+        location: (input.location ?? '').trim().slice(0, 120),
+        notes: (input.notes ?? '').trim().slice(0, 2000),
         createdAt,
       };
-      if (!newNote.title) return '';
 
-      setDayNotes((prev) => [newNote, ...prev]);
+      const nextList = [newNote, ...dayNotesRef.current];
+      dayNotesRef.current = nextList;
+      setDayNotes(nextList);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'day_notes', nextList);
+      }
 
-      if (user && supabase) {
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_day_notes').insert({
-            id: newNote.id,
-            user_id: userId,
-            trip_day: newNote.tripDay,
-            title: newNote.title,
-            time_slot: newNote.timeSlot || null,
-            location: newNote.location || null,
-            notes: newNote.notes || null,
-          })
+        void runCloudWrite(
+          () =>
+            client.from('w27_day_notes').insert({
+              id: newNote.id,
+              user_id: uid,
+              trip_day: newNote.tripDay,
+              title: newNote.title,
+              time_slot: newNote.timeSlot || null,
+              location: newNote.location || null,
+              notes: newNote.notes || null,
+            }),
+          { userId: uid, epoch }
         );
       }
       return id;
     },
-    [runCloudWrite, user]
+    [runCloudWrite]
   );
 
   const deleteDayNote = useCallback(
     (id: string) => {
-      setDayNotes((prev) => prev.filter((item) => item.id !== id));
-      if (user && supabase) {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const nextList = dayNotesRef.current.filter((item) => item.id !== id);
+      dayNotesRef.current = nextList;
+      setDayNotes(nextList);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'day_notes', nextList);
+      }
+
+      if (uid && supabase) {
         const client = supabase;
-        const userId = user.id;
-        void runCloudWrite(() =>
-          client.from('w27_day_notes').delete().eq('id', id).eq('user_id', userId)
+        void runCloudWrite(
+          () => client.from('w27_day_notes').delete().eq('id', id).eq('user_id', uid),
+          { userId: uid, epoch }
         );
       }
     },
-    [runCloudWrite, user]
+    [runCloudWrite]
   );
 
-  // Sunday Jan 24 Poll voting (works live for BOTH guests via guest_* ID and signed-in users!)
+  // Sunday Jan 24 Poll voting
   const myVoteOption = useMemo<PollOptionKey | null>(() => {
     const found = pollVotes.find((v) => v.voterId === activeVoterId);
     return found ? found.optionKey : null;
@@ -1871,13 +2360,18 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
   const castPollVote = useCallback(
     async (optionKey: PollOptionKey, voterName?: string) => {
-      const displayName = (voterName?.trim() || profile.displayName || 'CIT-U Student').slice(0, 40);
+      const uid = activeUserIdRef.current;
+      const displayName = (
+        voterName?.trim() ||
+        profileRef.current.displayName ||
+        'CIT-U Student'
+      ).slice(0, 40);
       const existing = pollVotes.find((v) => v.voterId === activeVoterId);
       const isTogglingOff = existing?.optionKey === optionKey;
 
-      // Optimistic local update
+      let nextVotes: PollVoteItem[];
       if (isTogglingOff) {
-        setPollVotes((prev) => prev.filter((v) => v.voterId !== activeVoterId));
+        nextVotes = pollVotes.filter((v) => v.voterId !== activeVoterId);
       } else {
         const nextVote: PollVoteItem = {
           id: existing?.id ?? makeUuid(),
@@ -1887,13 +2381,14 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           voterName: displayName,
           createdAt: new Date().toISOString(),
         };
-        setPollVotes((prev) => [
-          ...prev.filter((v) => v.voterId !== activeVoterId),
-          nextVote,
-        ]);
+        nextVotes = [...pollVotes.filter((v) => v.voterId !== activeVoterId), nextVote];
+      }
+      setPollVotes(nextVotes);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'poll_votes', nextVotes);
       }
 
-      if (!isSupabaseConfigured || !supabase) return;
+      if (!isSupabaseConfigured || !supabase || !uid) return;
 
       try {
         if (isTogglingOff) {
@@ -1901,26 +2396,26 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             .from('w27_cohort_votes')
             .delete()
             .eq('poll_key', JAN24_POLL_KEY)
-            .eq('voter_id', activeVoterId);
+            .eq('voter_id', uid);
         } else {
           await supabase.from('w27_cohort_votes').upsert(
             {
               poll_key: JAN24_POLL_KEY,
               option_key: optionKey,
-              voter_id: activeVoterId,
+              voter_id: uid,
               voter_name: displayName,
             },
             { onConflict: 'poll_key,voter_id' }
           );
         }
       } catch {
-        // Optimistic local vote still preserved cleanly
+        // Optimistic local vote preserved cleanly
       }
     },
-    [activeVoterId, pollVotes, profile.displayName]
+    [activeVoterId, pollVotes]
   );
 
-  // Cohort Hub Messages (cloud live when signed in, local-only draft when guest to respect strict RLS!)
+  // Cohort Hub Messages
   const cohortMessages = useMemo<CohortMessageItem[]>(() => {
     const combined = [...localCohortMessages, ...cloudCohortMessages];
     const dedup = new Map<string, CohortMessageItem>();
@@ -1937,22 +2432,23 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
     async (
       input: NewCohortMessageInput
     ): Promise<{ mode: 'cloud' | 'local'; id?: string; error?: string }> => {
-      const body = input.body.trim();
-      const authorName = (input.authorName.trim() || profile.displayName || 'CIT-U Student').slice(
-        0,
-        48
-      );
+      const uid = activeUserIdRef.current;
+      const body = input.body.trim().slice(0, 1000);
+      const authorName = (
+        input.authorName.trim() ||
+        profileRef.current.displayName ||
+        'CIT-U Student'
+      ).slice(0, 48);
       const flightInfo = (input.flightInfo ?? '').trim().slice(0, 80);
       if (!body) return { mode: 'local', error: 'Message cannot be empty.' };
 
       const id = makeUuid();
       const createdAt = new Date().toISOString();
 
-      // Per RLS contract: only authenticated users insert into w27_cohort_messages
-      if (user && supabase && isSupabaseConfigured) {
+      if (uid && supabase && isSupabaseConfigured) {
         const optimistic: CohortMessageItem = {
           id,
-          authorId: user.id,
+          authorId: uid,
           authorName,
           tag: input.tag,
           body,
@@ -1960,29 +2456,37 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
           createdAt,
           isLocalOnly: false,
         };
-        setCloudCohortMessages((prev) => [optimistic, ...prev]);
+        const nextCloud = [optimistic, ...cloudCohortMessagesRef.current];
+        cloudCohortMessagesRef.current = nextCloud;
+        setCloudCohortMessages(nextCloud);
 
         const { error } = await supabase.from('w27_cohort_messages').insert({
           id,
-          author_id: user.id,
+          author_id: uid,
           author_name: authorName,
           tag: input.tag,
           body,
           flight_info: flightInfo || null,
         });
         if (error) {
-          // Keep as local fallback instead of losing the user's message
-          setCloudCohortMessages((prev) => prev.filter((m) => m.id !== id));
-          setLocalCohortMessages((prev) => [{ ...optimistic, isLocalOnly: true }, ...prev]);
+          const rollbackCloud = cloudCohortMessagesRef.current.filter((m) => m.id !== id);
+          cloudCohortMessagesRef.current = rollbackCloud;
+          setCloudCohortMessages(rollbackCloud);
+
+          const nextLocal = [{ ...optimistic, isLocalOnly: true }, ...localCohortMessagesRef.current];
+          localCohortMessagesRef.current = nextLocal;
+          setLocalCohortMessages(nextLocal);
+          if (hydratedUserIdRef.current === uid) {
+            writeUserJson(uid, 'local_cohort_messages', nextLocal);
+          }
           return { mode: 'local', id, error: error.message };
         }
         return { mode: 'cloud', id };
       }
 
-      // Guest mode: save locally without firing an unauthenticated 403 insert
       const localMsg: CohortMessageItem = {
         id,
-        authorId: activeVoterId,
+        authorId: uid ?? activeVoterId,
         authorName,
         tag: input.tag,
         body,
@@ -1990,120 +2494,140 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         createdAt,
         isLocalOnly: true,
       };
-      setLocalCohortMessages((prev) => [localMsg, ...prev]);
+      const nextLocal = [localMsg, ...localCohortMessagesRef.current];
+      localCohortMessagesRef.current = nextLocal;
+      setLocalCohortMessages(nextLocal);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'local_cohort_messages', nextLocal);
+      }
       return { mode: 'local', id };
     },
-    [activeVoterId, profile.displayName, user]
+    [activeVoterId]
   );
 
-  const deleteCohortMessage = useCallback(
-    async (id: string) => {
-      setLocalCohortMessages((prev) => prev.filter((m) => m.id !== id));
-      setCloudCohortMessages((prev) => prev.filter((m) => m.id !== id));
-      if (user && supabase && isSupabaseConfigured) {
-        await supabase
-          .from('w27_cohort_messages')
-          .delete()
-          .eq('id', id)
-          .eq('author_id', user.id);
+  const deleteCohortMessage = useCallback(async (id: string) => {
+    const uid = activeUserIdRef.current;
+    const localTarget = localCohortMessagesRef.current.find((m) => m.id === id);
+    const cloudTarget = cloudCohortMessagesRef.current.find((m) => m.id === id);
+
+    // Enforce author-only deletion for cloud messages
+    if (cloudTarget && (!uid || cloudTarget.authorId !== uid)) {
+      return;
+    }
+
+    if (localTarget) {
+      const nextLocal = localCohortMessagesRef.current.filter((m) => m.id !== id);
+      localCohortMessagesRef.current = nextLocal;
+      setLocalCohortMessages(nextLocal);
+      if (uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'local_cohort_messages', nextLocal);
       }
-    },
-    [user]
-  );
+    }
 
-  // Pack C: 12-Student Group Splits (Trip Splitwise) actions
-  const addGroupSplit = useCallback(
-    (input: NewGroupSplitInput): string => {
-      const title = input.title.trim().slice(0, 120);
-      const amountJpy = Math.round((Number(input.amountJpy) || 0) * 100) / 100;
-      if (!title || !Number.isFinite(amountJpy) || amountJpy <= 0) return '';
+    if (cloudTarget && uid && supabase && isSupabaseConfigured) {
+      const nextCloud = cloudCohortMessagesRef.current.filter((m) => m.id !== id);
+      cloudCohortMessagesRef.current = nextCloud;
+      setCloudCohortMessages(nextCloud);
+      await supabase
+        .from('w27_cohort_messages')
+        .delete()
+        .eq('id', id)
+        .eq('author_id', uid);
+    }
+  }, []);
 
-      const fallbackName = (profile.displayName || user?.email?.split('@')[0] || 'Student').slice(
-        0,
-        80
-      );
-      const paidByName = (input.paidByName?.trim() || fallbackName).slice(0, 80);
-      const participants = dedupeNames(input.participants ?? [], paidByName);
-      const spentDate = (input.spentDate?.trim() || new Date().toISOString().slice(0, 10)).slice(
-        0,
-        20
-      );
-      const notes = (input.notes ?? '').trim().slice(0, 240);
+  // Pack C: 12-Student Group Splits (Trip Splitwise) actions — strict bounds & tamper-proof RPC settle
+  const addGroupSplit = useCallback((input: NewGroupSplitInput): string => {
+    const uid = activeUserIdRef.current;
+    const epoch = sessionEpochRef.current;
+    const title = input.title.trim().slice(0, 120);
+    const amountJpy = clampAmountJpy(input.amountJpy);
+    if (!title || amountJpy <= 0) return '';
 
-      const id = makeUuid();
-      const createdAt = new Date().toISOString();
-      const isCloudTarget =
-        Boolean(user && supabase && isSupabaseConfigured) &&
-        groupSplitsSyncModeRef.current === 'cloud';
+    const fallbackName = (
+      profileRef.current.displayName ||
+      user?.email?.split('@')[0] ||
+      'Student'
+    ).slice(0, 80);
+    const paidByName = (input.paidByName?.trim() || fallbackName).slice(0, 80);
+    const participants = dedupeNames(input.participants ?? [], paidByName);
+    const spentDate = (input.spentDate?.trim() || new Date().toISOString().slice(0, 10)).slice(
+      0,
+      20
+    );
+    const notes = (input.notes ?? '').trim().slice(0, 500);
 
-      const newItem: GroupSplitItem = {
-        id,
-        createdBy: user?.id ?? null,
-        title,
-        paidByName,
-        amountJpy,
-        participants,
-        spentDate,
-        notes,
-        isSettled: false,
-        createdAt,
-        isLocalOnly: !isCloudTarget,
-      };
+    const id = makeUuid();
+    const createdAt = new Date().toISOString();
+    const isCloudTarget =
+      Boolean(uid && supabase && isSupabaseConfigured) &&
+      groupSplitsSyncModeRef.current === 'cloud';
 
-      setGroupSplits((prev) => {
-        const next = [newItem, ...prev];
-        if (!isCloudTarget && user) {
-          writeJson(getLocalSplitsKey(user.id), next);
-        }
-        return next;
-      });
+    const newItem: GroupSplitItem = {
+      id,
+      createdBy: uid,
+      title,
+      paidByName,
+      amountJpy,
+      participants,
+      spentDate,
+      notes,
+      isSettled: false,
+      createdAt,
+      isLocalOnly: !isCloudTarget,
+    };
 
-      if (isCloudTarget && user && supabase) {
-        const signedInUser = user;
-        const client = supabase;
-        void Promise.resolve(
-          client.from('w27_group_splits').insert({
-            id: newItem.id,
-            created_by: signedInUser.id,
-            title: newItem.title,
-            paid_by_name: newItem.paidByName,
-            amount_jpy: newItem.amountJpy,
-            participants: newItem.participants,
-            spent_date: newItem.spentDate || null,
-            notes: newItem.notes || null,
-            is_settled: false,
-          })
-        )
-          .then(({ error, status }) => {
-            if (!error) return;
-            if (isMissingTableError(error, status)) {
-              setGroupSplitsSyncMode('local_preview');
-              setGroupSplits((prev) => {
-                const updated = prev.map((s) =>
-                  s.id === newItem.id ? { ...s, isLocalOnly: true } : s
-                );
-                writeJson(getLocalSplitsKey(signedInUser.id), updated);
-                return updated;
-              });
-            }
-          })
-          .catch(() => {
-            // Silently preserve local copy on network drop
-          });
-      }
+    const nextList = [newItem, ...groupSplitsRef.current];
+    groupSplitsRef.current = nextList;
+    setGroupSplits(nextList);
+    if (!isCloudTarget && uid && hydratedUserIdRef.current === uid) {
+      writeUserJson(uid, 'group_splits_local', nextList);
+    }
 
-      return id;
-    },
-    [profile.displayName, user]
-  );
+    if (isCloudTarget && uid && supabase) {
+      const client = supabase;
+      void Promise.resolve(
+        client.from('w27_group_splits').insert({
+          id: newItem.id,
+          created_by: uid,
+          title: newItem.title,
+          paid_by_name: newItem.paidByName,
+          amount_jpy: newItem.amountJpy,
+          participants: newItem.participants,
+          spent_date: newItem.spentDate || null,
+          notes: newItem.notes || null,
+          is_settled: false,
+        })
+      )
+        .then(({ error, status }) => {
+          if (!error || !isCurrentSession(uid, epoch)) return;
+          if (isMissingTableError(error, status)) {
+            setGroupSplitsSyncMode('local_preview');
+            const updated = groupSplitsRef.current.map((s) =>
+              s.id === newItem.id ? { ...s, isLocalOnly: true } : s
+            );
+            groupSplitsRef.current = updated;
+            setGroupSplits(updated);
+            writeUserJson(uid, 'group_splits_local', updated);
+          }
+        })
+        .catch(() => {
+          // Preserve local optimistic copy on network drop
+        });
+    }
+
+    return id;
+  }, [isCurrentSession, user?.email]);
 
   const toggleGroupSplitSettled = useCallback(
     (id: string) => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
       const existing = groupSplitsRef.current.find((item) => item.id === id);
       if (!existing) return;
       const nextSettled = !existing.isSettled;
       const isCloudTarget =
-        Boolean(user && supabase && isSupabaseConfigured) &&
+        Boolean(uid && supabase && isSupabaseConfigured) &&
         groupSplitsSyncModeRef.current === 'cloud';
 
       const nextList = groupSplitsRef.current.map((item) =>
@@ -2111,67 +2635,91 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       );
       groupSplitsRef.current = nextList;
       setGroupSplits(nextList);
-      if (!isCloudTarget && user) {
-        writeJson(getLocalSplitsKey(user.id), nextList);
+      if (!isCloudTarget && uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'group_splits_local', nextList);
       }
 
-      if (isCloudTarget && user && supabase) {
-        const signedInUser = user;
+      if (isCloudTarget && uid && supabase) {
         const client = supabase;
-        void Promise.resolve(
-          client.from('w27_group_splits').update({ is_settled: nextSettled }).eq('id', id)
-        )
-          .then(({ error, status }) => {
-            if (!error) return;
-            if (isMissingTableError(error, status)) {
-              setGroupSplitsSyncMode('local_preview');
-              setGroupSplits((prev) => {
-                writeJson(getLocalSplitsKey(signedInUser.id), prev);
-                return prev;
+        const loose = asLooseClient();
+        void (async () => {
+          try {
+            // Prefer tamper-proof 004 RPC (updates ONLY is_settled, settled_by, settled_at)
+            if (loose) {
+              const rpcRes = await loose.rpc('w27_set_group_split_settled', {
+                p_split_id: id,
+                p_settled: nextSettled,
               });
+              if (!rpcRes.error) return;
+              if (!isMissingRpcError(rpcRes.error, rpcRes.status)) {
+                if (isMissingTableError(rpcRes.error, rpcRes.status) && isCurrentSession(uid, epoch)) {
+                  setGroupSplitsSyncMode('local_preview');
+                  writeUserJson(uid, 'group_splits_local', groupSplitsRef.current);
+                }
+                return;
+              }
             }
-          })
-          .catch(() => {
-            // Silently preserve optimistic update on network drop
-          });
+
+            // Pre-004 fallback when w27_set_group_split_settled RPC is not installed yet
+            const { error, status } = await client
+              .from('w27_group_splits')
+              .update({ is_settled: nextSettled })
+              .eq('id', id);
+            if (error && isMissingTableError(error, status) && isCurrentSession(uid, epoch)) {
+              setGroupSplitsSyncMode('local_preview');
+              writeUserJson(uid, 'group_splits_local', groupSplitsRef.current);
+            }
+          } catch {
+            // Preserve optimistic toggle on network drop
+          }
+        })();
       }
     },
-    [user]
+    [isCurrentSession]
   );
 
   const deleteGroupSplit = useCallback(
     (id: string) => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      const target = groupSplitsRef.current.find((item) => item.id === id);
+      if (!target) return;
+
+      // Enforce strict creator-only deletion for cloud splits
+      if (!target.isLocalOnly && (!uid || target.createdBy !== uid)) {
+        return;
+      }
+
       const isCloudTarget =
-        Boolean(user && supabase && isSupabaseConfigured) &&
-        groupSplitsSyncModeRef.current === 'cloud';
+        Boolean(uid && supabase && isSupabaseConfigured) &&
+        groupSplitsSyncModeRef.current === 'cloud' &&
+        !target.isLocalOnly;
 
       const nextList = groupSplitsRef.current.filter((item) => item.id !== id);
       groupSplitsRef.current = nextList;
       setGroupSplits(nextList);
-      if (!isCloudTarget && user) {
-        writeJson(getLocalSplitsKey(user.id), nextList);
+      if (!isCloudTarget && uid && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'group_splits_local', nextList);
       }
 
-      if (isCloudTarget && user && supabase) {
-        const signedInUser = user;
+      if (isCloudTarget && uid && supabase) {
         const client = supabase;
-        void Promise.resolve(client.from('w27_group_splits').delete().eq('id', id))
+        void Promise.resolve(
+          client.from('w27_group_splits').delete().eq('id', id).eq('created_by', uid)
+        )
           .then(({ error, status }) => {
-            if (!error) return;
+            if (!error || !isCurrentSession(uid, epoch)) return;
             if (isMissingTableError(error, status)) {
               setGroupSplitsSyncMode('local_preview');
-              setGroupSplits((prev) => {
-                writeJson(getLocalSplitsKey(signedInUser.id), prev);
-                return prev;
-              });
+              writeUserJson(uid, 'group_splits_local', groupSplitsRef.current);
             }
           })
           .catch(() => {
-            // Silently preserve deletion on network drop
+            // Preserve deletion cleanly on network drop
           });
       }
     },
-    [user]
+    [isCurrentSession]
   );
 
   // Pack C: Live "Where's the Group?" Map Check-In Beacons
@@ -2191,32 +2739,37 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
 
   const setMyCheckin = useCallback(
     async (input: SetCheckInInput): Promise<void> => {
-      if (!user) return;
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      if (!uid) return;
       const nodeId = input.nodeId.trim().slice(0, 40);
       if (!nodeId) return;
 
       const displayName = (
         input.displayName?.trim() ||
-        profile.displayName ||
-        user.email?.split('@')[0] ||
+        profileRef.current.displayName ||
+        user?.email?.split('@')[0] ||
         'Student'
       ).slice(0, 80);
       const note = (input.note ?? '').trim().slice(0, 120);
       const openToJoin = input.openToJoin ?? true;
+      // Cap TTL strictly to <= 12 hours matching DB chk_w27_checkins_max_ttl
       const durationMs = Math.max(5, Math.min(720, input.durationMinutes ?? 120)) * 60_000;
       const nowMs = Date.now();
+      const maxExpMs = nowMs + 12 * 60 * 60_000;
       const parsedExplicit = input.expiresAt ? Date.parse(input.expiresAt) : NaN;
-      const expiresAt =
+      const targetExpMs =
         Number.isFinite(parsedExplicit) && parsedExplicit > nowMs
-          ? new Date(parsedExplicit).toISOString()
-          : new Date(nowMs + durationMs).toISOString();
+          ? Math.min(parsedExplicit, maxExpMs)
+          : nowMs + durationMs;
+      const expiresAt = new Date(targetExpMs).toISOString();
       const updatedAt = new Date(nowMs).toISOString();
 
       const isCloudTarget =
         Boolean(supabase && isSupabaseConfigured) && checkinsSyncModeRef.current === 'cloud';
 
       const nextCheckin: GroupCheckInItem = {
-        userId: user.id,
+        userId: uid,
         displayName,
         nodeId,
         note,
@@ -2230,10 +2783,10 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       setRawGroupCheckins((prev) => {
         const next = [
           nextCheckin,
-          ...prev.filter((c) => c.userId !== user.id && Date.parse(c.expiresAt) > nowMs),
+          ...prev.filter((c) => c.userId !== uid && Date.parse(c.expiresAt) > nowMs),
         ];
-        if (!isCloudTarget) {
-          writeJson(getLocalCheckinsKey(user.id), next);
+        if (!isCloudTarget && hydratedUserIdRef.current === uid) {
+          writeUserJson(uid, 'checkins_local', next);
         }
         return next;
       });
@@ -2242,7 +2795,7 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
         try {
           const { error, status } = await supabase.from('w27_checkins').upsert(
             {
-              user_id: user.id,
+              user_id: uid,
               display_name: displayName,
               node_id: nodeId,
               note: note || null,
@@ -2252,59 +2805,712 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
             },
             { onConflict: 'user_id' }
           );
-          if (error && isMissingTableError(error, status)) {
+          if (error && isMissingTableError(error, status) && isCurrentSession(uid, epoch)) {
             setCheckinsSyncMode('local_preview');
             setRawGroupCheckins((prev) => {
               const updated = prev.map((c) =>
-                c.userId === user.id ? { ...c, isLocalOnly: true } : c
+                c.userId === uid ? { ...c, isLocalOnly: true } : c
               );
-              writeJson(getLocalCheckinsKey(user.id), updated);
+              writeUserJson(uid, 'checkins_local', updated);
               return updated;
             });
           }
         } catch {
+          if (!isCurrentSession(uid, epoch)) return;
           setCheckinsSyncMode('local_preview');
           setRawGroupCheckins((prev) => {
             const updated = prev.map((c) =>
-              c.userId === user.id ? { ...c, isLocalOnly: true } : c
+              c.userId === uid ? { ...c, isLocalOnly: true } : c
             );
-            writeJson(getLocalCheckinsKey(user.id), updated);
+            writeUserJson(uid, 'checkins_local', updated);
             return updated;
           });
         }
       }
     },
-    [profile.displayName, user]
+    [isCurrentSession, user?.email]
   );
 
   const clearMyCheckin = useCallback(async (): Promise<void> => {
-    if (!user) return;
+    const uid = activeUserIdRef.current;
+    const epoch = sessionEpochRef.current;
+    if (!uid) return;
     const isCloudTarget =
       Boolean(supabase && isSupabaseConfigured) && checkinsSyncModeRef.current === 'cloud';
 
     setRawGroupCheckins((prev) => {
-      const next = prev.filter((c) => c.userId !== user.id);
-      if (!isCloudTarget) {
-        writeJson(getLocalCheckinsKey(user.id), next);
+      const next = prev.filter((c) => c.userId !== uid);
+      if (!isCloudTarget && hydratedUserIdRef.current === uid) {
+        writeUserJson(uid, 'checkins_local', next);
       }
       return next;
     });
 
     if (isCloudTarget && supabase) {
       try {
-        const { error, status } = await supabase.from('w27_checkins').delete().eq('user_id', user.id);
-        if (error && isMissingTableError(error, status)) {
+        const { error, status } = await supabase.from('w27_checkins').delete().eq('user_id', uid);
+        if (error && isMissingTableError(error, status) && isCurrentSession(uid, epoch)) {
           setCheckinsSyncMode('local_preview');
           setRawGroupCheckins((prev) => {
-            writeJson(getLocalCheckinsKey(user.id), prev);
+            writeUserJson(uid, 'checkins_local', prev);
             return prev;
           });
         }
       } catch {
-        setCheckinsSyncMode('local_preview');
+        if (isCurrentSession(uid, epoch)) setCheckinsSyncMode('local_preview');
       }
     }
-  }, [user]);
+  }, [isCurrentSession]);
+
+  // Singularity Privacy Vault API 1: Live server + device privacy integrity self-test
+  const runPrivacyIntegrityAudit = useCallback(async (): Promise<PrivacyAuditReport> => {
+    const uid = activeUserIdRef.current;
+    const email = user?.email ?? null;
+    const deviceStorage = auditLocalStorageIsolation(uid);
+    const nowIso = new Date().toISOString();
+
+    const emptyForeign = {
+      profiles: 0,
+      checklist: 0,
+      packing: 0,
+      expenses: 0,
+      day_notes: 0,
+      private_state: 0,
+      memberships: 0,
+    };
+    const emptyOwn = {
+      profile: 0,
+      checklist: 0,
+      packing: 0,
+      expenses: 0,
+      day_notes: 0,
+      private_state: 0,
+      active_checkin: 0,
+    };
+
+    if (!uid || !isSupabaseConfigured || !supabase) {
+      return {
+        checkedAt: nowIso,
+        authenticated: Boolean(uid),
+        isGroupMember: false,
+        userId: uid,
+        userEmail: email,
+        migration004Active: false,
+        databaseIsolationOk: false,
+        foreignRowsVisibleTotal: 0,
+        foreignRowsVisible: emptyForeign,
+        ownRowCounts: emptyOwn,
+        deviceStorage,
+        privateVaultCloudMode: privateVaultCloudModeRef.current,
+      };
+    }
+
+    const loose = asLooseClient();
+    if (loose) {
+      try {
+        const rpcRes = await loose.rpc('w27_privacy_audit');
+        if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+          const d = rpcRes.data as Record<string, unknown>;
+          const fv = (d.foreign_rows_visible ?? {}) as Record<string, unknown>;
+          const oc = (d.own_row_counts ?? {}) as Record<string, unknown>;
+          const foreignRowsVisible = {
+            profiles: Number(fv.profiles ?? 0),
+            checklist: Number(fv.checklist ?? 0),
+            packing: Number(fv.packing ?? 0),
+            expenses: Number(fv.expenses ?? 0),
+            day_notes: Number(fv.day_notes ?? 0),
+            private_state: Number(fv.private_state ?? 0),
+            memberships: Number(fv.memberships ?? 0),
+          };
+          const foreignRowsVisibleTotal = Object.values(foreignRowsVisible).reduce(
+            (sum, n) => sum + (Number.isFinite(n) ? n : 0),
+            0
+          );
+          const isGroupMember = Boolean(d.is_group_member);
+          const migration004Active = Boolean(d.migration_004_active);
+          if (migration004Active && privateVaultCloudModeRef.current !== 'cloud') {
+            privateVaultCloudModeRef.current = 'cloud';
+            setPrivateVaultCloudMode('cloud');
+          }
+          return {
+            checkedAt: typeof d.checked_at === 'string' ? d.checked_at : nowIso,
+            authenticated: Boolean(d.authenticated ?? true),
+            isGroupMember,
+            userId: typeof d.user_id === 'string' ? d.user_id : uid,
+            userEmail: email,
+            migration004Active,
+            databaseIsolationOk: isGroupMember && foreignRowsVisibleTotal === 0,
+            foreignRowsVisibleTotal,
+            foreignRowsVisible,
+            ownRowCounts: {
+              profile: Number(oc.profile ?? 0),
+              checklist: Number(oc.checklist ?? 0),
+              packing: Number(oc.packing ?? 0),
+              expenses: Number(oc.expenses ?? 0),
+              day_notes: Number(oc.day_notes ?? 0),
+              private_state: Number(oc.private_state ?? 0),
+              active_checkin: Number(oc.active_checkin ?? 0),
+            },
+            deviceStorage,
+            privateVaultCloudMode: migration004Active ? 'cloud' : privateVaultCloudModeRef.current,
+          };
+        }
+      } catch {
+        // Fall through cleanly to pre-004 direct RLS verification
+      }
+    }
+
+    // Graceful pre-004 fallback: verify live RLS via direct SELECT queries
+    try {
+      const [memberRes, pRes, cRes, pkRes, eRes, dRes, mRes] = await Promise.all([
+        supabase.rpc('w27_is_group_member'),
+        supabase.from('w27_profiles').select('id'),
+        supabase.from('w27_checklist_items').select('user_id'),
+        supabase.from('w27_packing_items').select('user_id'),
+        supabase.from('w27_expenses').select('user_id'),
+        supabase.from('w27_day_notes').select('user_id'),
+        supabase.from('w27_memberships').select('user_id'),
+      ]);
+
+      const foreignRowsVisible = {
+        profiles: (pRes.data ?? []).filter((r) => r.id !== uid).length,
+        checklist: (cRes.data ?? []).filter((r) => r.user_id !== uid).length,
+        packing: (pkRes.data ?? []).filter((r) => r.user_id !== uid).length,
+        expenses: (eRes.data ?? []).filter((r) => r.user_id !== uid).length,
+        day_notes: (dRes.data ?? []).filter((r) => r.user_id !== uid).length,
+        private_state: 0,
+        memberships: (mRes.data ?? []).filter((r) => r.user_id !== uid).length,
+      };
+      const foreignRowsVisibleTotal = Object.values(foreignRowsVisible).reduce((a, b) => a + b, 0);
+      const isGroupMember = Boolean(memberRes.data);
+
+      return {
+        checkedAt: nowIso,
+        authenticated: true,
+        isGroupMember,
+        userId: uid,
+        userEmail: email,
+        migration004Active: false,
+        databaseIsolationOk: isGroupMember && foreignRowsVisibleTotal === 0,
+        foreignRowsVisibleTotal,
+        foreignRowsVisible,
+        ownRowCounts: {
+          profile: (pRes.data ?? []).filter((r) => r.id === uid).length,
+          checklist: (cRes.data ?? []).filter((r) => r.user_id === uid).length,
+          packing: (pkRes.data ?? []).filter((r) => r.user_id === uid).length,
+          expenses: (eRes.data ?? []).filter((r) => r.user_id === uid).length,
+          day_notes: (dRes.data ?? []).filter((r) => r.user_id === uid).length,
+          private_state: 0,
+          active_checkin: rawGroupCheckins.filter((c) => c.userId === uid).length,
+        },
+        deviceStorage,
+        privateVaultCloudMode: privateVaultCloudModeRef.current,
+      };
+    } catch {
+      return {
+        checkedAt: nowIso,
+        authenticated: true,
+        isGroupMember: false,
+        userId: uid,
+        userEmail: email,
+        migration004Active: false,
+        databaseIsolationOk: false,
+        foreignRowsVisibleTotal: 0,
+        foreignRowsVisible: emptyForeign,
+        ownRowCounts: emptyOwn,
+        deviceStorage,
+        privateVaultCloudMode: privateVaultCloudModeRef.current,
+      };
+    }
+  }, [rawGroupCheckins, user?.email]);
+
+  // Singularity Privacy Vault API 2: Export personal JSON backup
+  const exportMyPersonalData = useCallback((): { filename: string; recordCount: number } => {
+    const uid = activeUserIdRef.current ?? '';
+    const vault = uid ? collectUserVaultSnapshot(uid) : {};
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = `kansai27-personal-backup-${dateStamp}.json`;
+
+    const payload = {
+      schema: 'kansai27-personal-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      profile: profileRef.current,
+      checklist: serializeChecklistCompact(checklistRef.current),
+      packingItems: packingItemsRef.current,
+      expenses: expensesRef.current,
+      dayNotes: dayNotesRef.current,
+      journalEntries: journalEntriesRef.current,
+      fxRate: fxRateRef.current,
+      includeUsj: includeUsjRef.current,
+      vault,
+    };
+
+    const recordCount =
+      expensesRef.current.length +
+      dayNotesRef.current.length +
+      journalEntriesRef.current.length +
+      checklistRef.current.filter((c) => c.isDone).length +
+      packingItemsRef.current.length +
+      Object.keys(vault).length;
+
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // Ignore headless/restricted download failure cleanly
+    }
+
+    return { filename, recordCount };
+  }, []);
+
+  // Singularity Privacy Vault API 3: Validate, sanitize, strip foreign IDs, and restore personal JSON backup
+  const importMyPersonalData = useCallback(
+    async (rawJson: string): Promise<{ ok: boolean; summary: string; error?: string }> => {
+      const uid = activeUserIdRef.current;
+      const epoch = sessionEpochRef.current;
+      if (!uid) {
+        return { ok: false, summary: '', error: 'Please sign in before restoring a backup.' };
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        return {
+          ok: false,
+          summary: '',
+          error: 'That file is not valid JSON. Choose a Kansai ’27 JSON backup file.',
+        };
+      }
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { ok: false, summary: '', error: 'Backup file format is invalid.' };
+      }
+
+      const data = parsed as Record<string, unknown>;
+      if (data.schema && data.schema !== 'kansai27-personal-backup') {
+        return {
+          ok: false,
+          summary: '',
+          error: 'Unrecognized backup file. Export a fresh backup from Account → Privacy & Data.',
+        };
+      }
+
+      const summaryParts: string[] = [];
+
+      // 1. Profile (sanitized, bounded)
+      let restoredProfile = profileRef.current;
+      if (data.profile && typeof data.profile === 'object' && !Array.isArray(data.profile)) {
+        const p = data.profile as Record<string, unknown>;
+        restoredProfile = {
+          displayName:
+            (typeof p.displayName === 'string' && p.displayName.trim().slice(0, 80)) ||
+            profileRef.current.displayName,
+          university:
+            (typeof p.university === 'string' && p.university.trim().slice(0, 80)) ||
+            profileRef.current.university,
+          avatarColor:
+            (typeof p.avatarColor === 'string' && p.avatarColor.trim().slice(0, 24)) || '#141413',
+          arrivalFlight:
+            typeof p.arrivalFlight === 'string' ? p.arrivalFlight.trim().slice(0, 24) : '',
+          arrivalTime:
+            (typeof p.arrivalTime === 'string' && p.arrivalTime.trim().slice(0, 12)) || '15:30',
+          departureFlight:
+            typeof p.departureFlight === 'string' ? p.departureFlight.trim().slice(0, 24) : '',
+          departureTime:
+            (typeof p.departureTime === 'string' && p.departureTime.trim().slice(0, 12)) || '16:45',
+        };
+        profileRef.current = restoredProfile;
+        setProfile(restoredProfile);
+        writePrivateCacheDirect(uid, 'profile', restoredProfile);
+      }
+
+      // 2. Checklist
+      let restoredChecklist = checklistRef.current;
+      if (data.checklist && typeof data.checklist === 'object' && !Array.isArray(data.checklist)) {
+        const map = data.checklist as Record<string, { isDone?: unknown; notes?: unknown }>;
+        restoredChecklist = PRE_DEPARTURE_CHECKLIST.map((seed) => {
+          const entry = map[seed.itemKey];
+          return {
+            ...seed,
+            isDone: Boolean(entry?.isDone),
+            notes: typeof entry?.notes === 'string' ? entry.notes.slice(0, 1000) : '',
+          };
+        });
+        checklistRef.current = restoredChecklist;
+        setChecklist(restoredChecklist);
+        writePrivateCacheDirect(uid, 'checklist', serializeChecklistCompact(restoredChecklist));
+        summaryParts.push(`${restoredChecklist.filter((c) => c.isDone).length} completed tasks`);
+      }
+
+      // 3. Packing Items (strip foreign UUIDs -> assign fresh UUIDs for custom items)
+      let restoredPacking: PackingItem[] | null = null;
+      if (Array.isArray(data.packingItems)) {
+        const cleaned: PackingItem[] = [];
+        const seedIds = new Set(DEFAULT_PACKING_ITEMS.map((s) => s.id));
+        for (const raw of data.packingItems.slice(0, 200)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const title = typeof r.title === 'string' ? r.title.trim().slice(0, 160) : '';
+          if (!title) continue;
+          const rawId = typeof r.id === 'string' ? r.id : '';
+          cleaned.push({
+            id: seedIds.has(rawId) ? rawId : makeUuid(),
+            title,
+            category: normalizePackingCategory(String(r.category ?? 'Extras')),
+            weightG: clampWeightG(r.weightG ?? 0),
+            bag: r.bag === 'carry-on' ? 'carry-on' : 'check-in',
+            isPacked: Boolean(r.isPacked),
+            isEssential: Boolean(r.isEssential),
+            note: typeof r.note === 'string' ? r.note.trim().slice(0, 240) : undefined,
+          });
+        }
+        if (cleaned.length > 0) {
+          restoredPacking = cleaned;
+          packingItemsRef.current = cleaned;
+          setPackingItems(cleaned);
+          writePrivateCacheDirect(uid, 'packing', cleaned);
+          writePrivateCacheDirect(uid, 'packing_bag_map', serializePackingBagMap(cleaned));
+          summaryParts.push(`${cleaned.length} packing items`);
+        }
+      }
+
+      // 4. Expenses (fresh UUIDs, strictly clamped)
+      let restoredExpenses: ExpenseItem[] | null = null;
+      if (Array.isArray(data.expenses)) {
+        const cleaned: ExpenseItem[] = [];
+        for (const raw of data.expenses.slice(0, 300)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const title = typeof r.title === 'string' ? r.title.trim().slice(0, 160) : '';
+          const amountJpy = clampAmountJpy(r.amountJpy);
+          if (!title || amountJpy <= 0) continue;
+          cleaned.push({
+            id: makeUuid(),
+            title,
+            category: normalizeExpenseCategory(String(r.category ?? 'Food & Meals')),
+            amountJpy,
+            fxRate: clampFxRate(r.fxRate ?? fxRateRef.current),
+            spentDate:
+              typeof r.spentDate === 'string' && r.spentDate.trim()
+                ? r.spentDate.trim().slice(0, 20)
+                : '2027-01-17',
+            paymentMethod: normalizePaymentMethod(String(r.paymentMethod ?? 'Cash')),
+            notes: typeof r.notes === 'string' ? r.notes.trim().slice(0, 500) : '',
+            createdAt:
+              typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
+          });
+        }
+        restoredExpenses = cleaned;
+        expensesRef.current = cleaned;
+        setExpenses(cleaned);
+        writePrivateCacheDirect(uid, 'expenses', cleaned);
+        summaryParts.push(`${cleaned.length} expenses`);
+      }
+
+      // 5. Day Notes (fresh UUIDs, bounded)
+      let restoredNotes: DayNoteItem[] | null = null;
+      if (Array.isArray(data.dayNotes)) {
+        const cleaned: DayNoteItem[] = [];
+        for (const raw of data.dayNotes.slice(0, 200)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const r = raw as Record<string, unknown>;
+          const title = typeof r.title === 'string' ? r.title.trim().slice(0, 160) : '';
+          if (!title) continue;
+          cleaned.push({
+            id: makeUuid(),
+            tripDay:
+              typeof r.tripDay === 'string' && r.tripDay.trim()
+                ? r.tripDay.trim().slice(0, 20)
+                : '2027-01-17',
+            title,
+            timeSlot: typeof r.timeSlot === 'string' ? r.timeSlot.trim().slice(0, 40) : '',
+            location: typeof r.location === 'string' ? r.location.trim().slice(0, 120) : '',
+            notes: typeof r.notes === 'string' ? r.notes.trim().slice(0, 2000) : '',
+            createdAt:
+              typeof r.createdAt === 'string' ? r.createdAt : new Date().toISOString(),
+          });
+        }
+        restoredNotes = cleaned;
+        dayNotesRef.current = cleaned;
+        setDayNotes(cleaned);
+        writePrivateCacheDirect(uid, 'day_notes', cleaned);
+        summaryParts.push(`${cleaned.length} day notes`);
+      }
+
+      // 6. Vault slices + journal + FX + USJ
+      const sanitizedVault: Record<string, unknown> = {};
+      if (data.vault && typeof data.vault === 'object' && !Array.isArray(data.vault)) {
+        const rawVault = data.vault as Record<string, unknown>;
+        for (const slice of CLOUD_SYNCED_VAULT_SLICES) {
+          if (Object.prototype.hasOwnProperty.call(rawVault, slice)) {
+            sanitizedVault[slice] = rawVault[slice];
+          }
+        }
+      }
+      if (Array.isArray(data.journalEntries)) {
+        const cleanedJournal = (data.journalEntries as Record<string, unknown>[])
+          .slice(0, 20)
+          .filter(
+            (j) => j && typeof j.dateIso === 'string' && typeof j.text === 'string' && j.text.trim()
+          )
+          .map((j) => ({
+            dateIso: String(j.dateIso).slice(0, 20),
+            dayNumber: Math.max(1, Math.min(13, Math.round(Number(j.dayNumber) || 1))),
+            text: String(j.text).trim().slice(0, 4000),
+            updatedAt:
+              typeof j.updatedAt === 'string' ? j.updatedAt : new Date().toISOString(),
+            viaVoice: Boolean(j.viaVoice),
+          }));
+        journalEntriesRef.current = cleanedJournal;
+        setJournalEntries(cleanedJournal);
+        sanitizedVault.journal_entries = cleanedJournal;
+        summaryParts.push(`${cleanedJournal.length} journal recaps`);
+      }
+      if (typeof data.fxRate === 'number') {
+        const nextFx = clampFxRate(data.fxRate);
+        fxRateRef.current = nextFx;
+        setFxRateState(nextFx);
+        sanitizedVault.fx_rate = nextFx;
+      }
+      if (typeof data.includeUsj === 'boolean') {
+        includeUsjRef.current = data.includeUsj;
+        setIncludeUsjState(data.includeUsj);
+        sanitizedVault.include_usj = data.includeUsj;
+      }
+      if (Object.keys(sanitizedVault).length > 0) {
+        applyUserVaultSnapshot(uid, sanitizedVault);
+      }
+      emitVaultHydrated(uid);
+
+      // Sync restored personal items strictly under current user.id in cloud
+      if (supabase && isSupabaseConfigured && isCurrentSession(uid, epoch)) {
+        const client = supabase;
+        await runCloudWrite(
+          async () => {
+            await client.from('w27_profiles').upsert({
+              id: uid,
+              display_name: restoredProfile.displayName,
+              university: restoredProfile.university,
+              avatar_color: restoredProfile.avatarColor,
+              arrival_flight: restoredProfile.arrivalFlight || null,
+              arrival_time: restoredProfile.arrivalTime || null,
+              departure_flight: restoredProfile.departureFlight || null,
+              departure_time: restoredProfile.departureTime || null,
+              updated_at: new Date().toISOString(),
+            });
+
+            await client.from('w27_checklist_items').upsert(
+              restoredChecklist.map((item) => ({
+                user_id: uid,
+                item_key: item.itemKey,
+                title: item.title,
+                category: item.category,
+                due_date: item.dueDateIso,
+                is_done: item.isDone,
+                notes: item.notes || null,
+                updated_at: new Date().toISOString(),
+              })),
+              { onConflict: 'user_id,item_key' }
+            );
+
+            if (restoredExpenses && restoredExpenses.length > 0) {
+              await client.from('w27_expenses').delete().eq('user_id', uid);
+              await client.from('w27_expenses').insert(
+                restoredExpenses.map((e) => ({
+                  id: e.id,
+                  user_id: uid,
+                  title: e.title,
+                  category: e.category,
+                  amount_jpy: e.amountJpy,
+                  fx_rate: e.fxRate,
+                  spent_date: e.spentDate,
+                  payment_method: e.paymentMethod,
+                  notes: e.notes || null,
+                }))
+              );
+            }
+
+            if (restoredNotes && restoredNotes.length > 0) {
+              await client.from('w27_day_notes').delete().eq('user_id', uid);
+              await client.from('w27_day_notes').insert(
+                restoredNotes.map((n) => ({
+                  id: n.id,
+                  user_id: uid,
+                  trip_day: n.tripDay,
+                  title: n.title,
+                  time_slot: n.timeSlot || null,
+                  location: n.location || null,
+                  notes: n.notes || null,
+                }))
+              );
+            }
+
+            if (restoredPacking && restoredPacking.length > 0) {
+              const uuidRegex =
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+              const customCloudRows = restoredPacking
+                .filter((item) => uuidRegex.test(item.id))
+                .map((item) => ({
+                  id: item.id,
+                  user_id: uid,
+                  title: item.title,
+                  category: item.category,
+                  weight_g: item.weightG,
+                  is_packed: item.isPacked,
+                  is_essential: item.isEssential,
+                }));
+              if (customCloudRows.length > 0) {
+                await client.from('w27_packing_items').delete().eq('user_id', uid);
+                await client.from('w27_packing_items').insert(customCloudRows);
+              }
+            }
+
+            await pushPrivateVaultSnapshot(uid, epoch);
+            return { error: null };
+          },
+          { userId: uid, epoch }
+        );
+      }
+
+      return {
+        ok: true,
+        summary:
+          summaryParts.length > 0
+            ? `Restored ${summaryParts.join(', ')}.`
+            : 'Backup restored to your account.',
+      };
+    },
+    [isCurrentSession, pushPrivateVaultSnapshot, runCloudWrite]
+  );
+
+  // Singularity Privacy Vault API 4: Instant local device cache wipe (for shared/lab computers)
+  const wipeLocalDeviceCache = useCallback((): { removedKeys: number } => {
+    const removedKeys = purgeAllPersonalDeviceData();
+    const uid = activeUserIdRef.current;
+    const currentUser = user;
+
+    if (uid && currentUser) {
+      sessionEpochRef.current += 1;
+      const epoch = sessionEpochRef.current;
+      resetAllInMemoryState(buildDefaultProfileForUser(currentUser));
+      emitVaultHydrated(uid);
+      void syncUserCloudData(currentUser, epoch);
+      void fetchPublicCohortData(uid, epoch);
+      void fetchPackCMultiplayer(currentUser, epoch);
+    } else {
+      resetAllInMemoryState();
+      emitVaultHydrated(null);
+    }
+
+    return { removedKeys };
+  }, [fetchPackCMultiplayer, fetchPublicCohortData, resetAllInMemoryState, syncUserCloudData, user]);
+
+  // Singularity Privacy Vault API 5: Safe personal right-to-erasure (cloud + local, keeps membership & name)
+  const wipeMyCloudPersonalData = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const uid = activeUserIdRef.current;
+    const epoch = sessionEpochRef.current;
+    if (!uid) return { ok: false, error: 'You must be signed in.' };
+
+    const keptProfile: ProfileState = {
+      ...DEFAULT_PROFILE,
+      displayName: profileRef.current.displayName,
+      university: profileRef.current.university,
+      avatarColor: profileRef.current.avatarColor,
+    };
+
+    if (supabase && isSupabaseConfigured) {
+      const client = supabase;
+      const loose = asLooseClient();
+      try {
+        let usedRpc = false;
+        if (loose) {
+          const rpcRes = await loose.rpc('w27_wipe_my_personal_data');
+          if (!rpcRes.error) {
+            usedRpc = true;
+          } else if (!isMissingRpcError(rpcRes.error, rpcRes.status)) {
+            return {
+              ok: false,
+              error: rpcRes.error.message || 'Could not reset your cloud data right now.',
+            };
+          }
+        }
+
+        if (!usedRpc) {
+          // Graceful pre-004 fallback: delete caller's personal rows per table
+          await Promise.all([
+            client.from('w27_checklist_items').delete().eq('user_id', uid),
+            client.from('w27_packing_items').delete().eq('user_id', uid),
+            client.from('w27_expenses').delete().eq('user_id', uid),
+            client.from('w27_day_notes').delete().eq('user_id', uid),
+            Promise.resolve(client.from('w27_checkins').delete().eq('user_id', uid)).catch(() => null),
+            client
+              .from('w27_profiles')
+              .update({
+                arrival_flight: null,
+                arrival_time: null,
+                departure_flight: null,
+                departure_time: null,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', uid),
+          ]);
+        }
+      } catch {
+        return { ok: false, error: 'Could not reach the server to reset your cloud data.' };
+      }
+    }
+
+    if (!isCurrentSession(uid, epoch)) return { ok: false, error: 'Session changed.' };
+
+    purgeUserLocalData(uid);
+
+    // Reset personal state cleanly while keeping group messages/poll/splits intact
+    profileRef.current = keptProfile;
+    setProfile(keptProfile);
+    writePrivateCacheDirect(uid, 'profile', keptProfile);
+
+    const cleanChecklist = makeSeedChecklist();
+    checklistRef.current = cleanChecklist;
+    setChecklist(cleanChecklist);
+
+    const cleanPacking = makeSeedPacking();
+    packingItemsRef.current = cleanPacking;
+    setPackingItems(cleanPacking);
+
+    expensesRef.current = [];
+    setExpenses([]);
+
+    dayNotesRef.current = [];
+    setDayNotes([]);
+
+    journalEntriesRef.current = [];
+    setJournalEntries([]);
+
+    fxRateRef.current = PROGRAM_INFO.defaultFxRate;
+    setFxRateState(PROGRAM_INFO.defaultFxRate);
+
+    includeUsjRef.current = false;
+    setIncludeUsjState(false);
+
+    setRawGroupCheckins((prev) => prev.filter((c) => c.userId !== uid));
+    emitVaultHydrated(uid);
+
+    return { ok: true };
+  }, [isCurrentSession]);
 
   const openAssistant = useCallback(
     (prefillPrompt?: string, intent?: AssistantIntent) => {
@@ -2436,6 +3642,12 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       checkinsSyncMode,
       setMyCheckin,
       clearMyCheckin,
+      privateVaultCloudMode,
+      runPrivacyIntegrityAudit,
+      exportMyPersonalData,
+      importMyPersonalData,
+      wipeLocalDeviceCache,
+      wipeMyCloudPersonalData,
     }),
     [
       activeVoterId,
@@ -2469,12 +3681,14 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       deleteJournalEntry,
       deletePackingItem,
       expenses,
+      exportMyPersonalData,
       flywireDrawerOpen,
       fxRate,
       getMeHomeOpen,
       groupCheckins,
       groupSplits,
       groupSplitsSyncMode,
+      importMyPersonalData,
       includeUsj,
       isOffline,
       journalEntries,
@@ -2491,11 +3705,13 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       postCohortMessage,
       presentationCoachOpen,
       printSheetOpen,
+      privateVaultCloudMode,
       profile,
       refreshLiveFx,
       refreshLiveWeather,
       reportModalOpen,
       resetPackingItems,
+      runPrivacyIntegrityAudit,
       saveJournalEntry,
       setChecklistItemDone,
       setMyCheckin,
@@ -2516,6 +3732,8 @@ export function TripStoreProvider({ children }: { children: React.ReactNode }) {
       updateChecklistNote,
       updateProfile,
       user,
+      wipeLocalDeviceCache,
+      wipeMyCloudPersonalData,
     ]
   );
 

@@ -10,6 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { useTripStore } from '../../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../../lib/userStorage';
 import { buildTripAiContext } from '../../lib/tripAiContext';
 import {
   streamTripAssistant,
@@ -25,8 +30,6 @@ import { MessageContent } from '../assistant/MessageContent';
 
 type CoachTab = 'script' | 'rehearse';
 type TargetLengthMin = 1 | 2 | 3;
-
-const SCRIPT_STORAGE_KEY = 'w27_presentation_script_v1';
 
 const HIGHLIGHT_TOPICS = [
   'Uji Matcha & Byodoin',
@@ -109,19 +112,20 @@ function parseScriptLines(rawScript: string): ParsedCueLine[] {
   return out;
 }
 
-function loadSavedScript(): string {
-  try {
-    const saved = window.localStorage.getItem(SCRIPT_STORAGE_KEY);
-    if (saved && saved.trim()) return saved;
-  } catch {
-    // ignore
-  }
+function loadSavedScriptForUser(userId: string | null): string {
+  const saved = readUserJson<unknown>(
+    userId,
+    'presentation_script',
+    OFFLINE_STARTER_SCRIPT
+  );
+  if (typeof saved === 'string' && saved.trim()) return saved;
   return OFFLINE_STARTER_SCRIPT;
 }
 
 export function PresentationCoachModal() {
   const prefersReducedMotion = useReducedMotion();
   const {
+    user,
     presentationCoachOpen,
     closePresentationCoach,
     activeDayId,
@@ -137,6 +141,7 @@ export function PresentationCoachModal() {
     liveWeather,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const speech = useJapaneseSpeech();
 
   const [activeTab, setActiveTab] = useState<CoachTab>('script');
@@ -146,7 +151,9 @@ export function PresentationCoachModal() {
     'Wadaiko Drumming',
     'Takoyaki Party',
   ]);
-  const [scriptText, setScriptText] = useState<string>(() => loadSavedScript());
+  const [scriptText, setScriptText] = useState<string>(() =>
+    loadSavedScriptForUser(userId)
+  );
   const [isDrafting, setIsDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
 
@@ -172,14 +179,33 @@ export function PresentationCoachModal() {
   const [gradeActions, setGradeActions] = useState<AssistantAction[]>([]);
   const [gradeError, setGradeError] = useState<string | null>(null);
 
-  // Auto-save script edits to localStorage
+  // Re-hydrate isolated user script and clear transient feedback on account change or vault sync
   useEffect(() => {
-    try {
-      window.localStorage.setItem(SCRIPT_STORAGE_KEY, scriptText);
-    } catch {
-      // ignore
-    }
-  }, [scriptText]);
+    draftAbortRef.current?.abort();
+    gradeAbortRef.current?.abort();
+    recorderRef.current?.cancel();
+    setIsDrafting(false);
+    setIsGrading(false);
+    setIsRecording(false);
+    setTimerRunning(false);
+    setTimerSeconds(0);
+    setGradeFeedback('');
+    setGradeActions([]);
+    setDraftError(null);
+    setGradeError(null);
+    setMicError(null);
+    setScriptText(loadSavedScriptForUser(userId));
+
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (hydratedUid !== null && hydratedUid !== userId) return;
+      setScriptText(loadSavedScriptForUser(userId));
+    });
+  }, [userId]);
+
+  const updateAndPersistScript = (nextScript: string) => {
+    setScriptText(nextScript);
+    writeUserJson(userId, 'presentation_script', nextScript);
+  };
 
   // Rehearsal timer tick
   useEffect(() => {
@@ -242,6 +268,7 @@ export function PresentationCoachModal() {
 
   const buildCurrentContext = () =>
     buildTripAiContext({
+      userId,
       activeTab: 'itinerary',
       activeDayId,
       simulatedOsakaDay,
@@ -310,10 +337,18 @@ Output ONLY the presentation script stanzas so I can read it directly on my tele
     });
 
     setIsDrafting(false);
+    if (controller.signal.aborted) {
+      if (streamed.trim()) {
+        writeUserJson(userId, 'presentation_script', streamed);
+      }
+      return;
+    }
     if (!res.ok) {
       setDraftError(res.error ?? 'Could not draft speech right now.');
     } else if (res.reply) {
-      setScriptText(res.reply);
+      updateAndPersistScript(res.reply);
+    } else if (streamed.trim()) {
+      writeUserJson(userId, 'presentation_script', streamed);
     }
   };
 
@@ -460,6 +495,9 @@ Please evaluate my pronunciation, long vowels, polite desu/masu phrasing, and pa
                 >
                   Jan 28 Japanese Speech Coach
                 </h2>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Private · Saved only to your account.
+                </p>
               </div>
               <button
                 type="button"
@@ -581,7 +619,7 @@ Please evaluate my pronunciation, long vowels, polite desu/masu phrasing, and pa
                     <button
                       type="button"
                       onClick={() => {
-                        setScriptText(OFFLINE_STARTER_SCRIPT);
+                        updateAndPersistScript(OFFLINE_STARTER_SCRIPT);
                         setDraftError(null);
                       }}
                       className="btn-ghost"
@@ -611,7 +649,7 @@ Please evaluate my pronunciation, long vowels, polite desu/masu phrasing, and pa
                       htmlFor="presentation-script-editor"
                       className="text-xs font-medium text-[var(--text-secondary)]"
                     >
-                      Your presentation script (saved automatically offline)
+                      Your presentation script
                     </label>
                     <span className="font-mono-data text-[11px] text-[var(--text-muted)] tabular-nums">
                       {scriptText.trim().length} chars
@@ -621,7 +659,7 @@ Please evaluate my pronunciation, long vowels, polite desu/masu phrasing, and pa
                     id="presentation-script-editor"
                     rows={9}
                     value={scriptText}
-                    onChange={(e) => setScriptText(e.target.value)}
+                    onChange={(e) => updateAndPersistScript(e.target.value)}
                     placeholder="Write or draft your Japanese speech here..."
                     className="input-field font-jp py-3 leading-relaxed resize-y"
                   />

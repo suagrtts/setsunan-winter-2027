@@ -29,6 +29,11 @@ import {
 import { useTripStore, type AssistantIntent } from '../lib/store';
 import { buildTripAiContext } from '../lib/tripAiContext';
 import {
+  readUserSessionJson,
+  removeUserSessionKey,
+  writeUserSessionJson,
+} from '../lib/userStorage';
+import {
   compressImageForAi,
   sanitizeAssistantReply,
   streamTripAssistant,
@@ -46,7 +51,6 @@ import {
 } from './assistant/MessageContent';
 import { useJapaneseSpeech } from './toolkit/useJapaneseSpeech';
 
-const CHAT_SESSION_KEY = 'kansai27_assistant_chat_v1';
 const SUPABASE_FUNCTIONS_URL =
   'https://supabase.com/dashboard/project/nkpuuxfgkgjnavzfuyie/functions';
 
@@ -230,40 +234,34 @@ function extractJapaneseForSpeech(text: string): string {
   return matches.slice(0, 6).join('。');
 }
 
-function readStoredMessages(): AssistantMessage[] {
-  try {
-    const raw = window.sessionStorage.getItem(CHAT_SESSION_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (m): m is AssistantMessage =>
-          Boolean(m) &&
-          typeof m === 'object' &&
-          ((m as AssistantMessage).role === 'user' ||
-            (m as AssistantMessage).role === 'assistant') &&
-          typeof (m as AssistantMessage).text === 'string'
-      )
-      .slice(-24);
-  } catch {
-    return [];
-  }
+function readStoredMessages(userId: string | null): AssistantMessage[] {
+  const parsed = readUserSessionJson<unknown>(userId, 'assistant_chat', []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed
+    .filter(
+      (m): m is AssistantMessage =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        ((m as AssistantMessage).role === 'user' ||
+          (m as AssistantMessage).role === 'assistant') &&
+        typeof (m as AssistantMessage).text === 'string'
+    )
+    .slice(-24);
 }
 
-function writeStoredMessages(messages: AssistantMessage[]): void {
-  try {
-    const lean = messages.slice(-24).map((m) => ({
-      ...m,
-      imagePreviewUrl:
-        m.imagePreviewUrl && m.imagePreviewUrl.length <= 35_000
-          ? m.imagePreviewUrl
-          : undefined,
-    }));
-    window.sessionStorage.setItem(CHAT_SESSION_KEY, JSON.stringify(lean));
-  } catch {
-    // ignore storage errors
-  }
+function writeStoredMessages(
+  userId: string | null,
+  messages: AssistantMessage[]
+): void {
+  if (!userId) return;
+  const lean = messages.slice(-24).map((m) => ({
+    ...m,
+    imagePreviewUrl:
+      m.imagePreviewUrl && m.imagePreviewUrl.length <= 35_000
+        ? m.imagePreviewUrl
+        : undefined,
+  }));
+  writeUserSessionJson(userId, 'assistant_chat', lean);
 }
 
 interface NoticeState {
@@ -287,6 +285,7 @@ export function TripAssistantDrawer({
   onNavigateTab: (tab: AppTab, subTab?: ToolkitSubTab) => void;
 }) {
   const {
+    user,
     assistantOpen,
     assistantPrefill,
     assistantIntent,
@@ -305,13 +304,19 @@ export function TripAssistantDrawer({
     liveWeather,
     activeDayId,
     simulatedOsakaDay,
+    groupSplits,
+    groupCheckins,
     isOffline,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const prefersReduced = useReducedMotion();
   const speech = useJapaneseSpeech();
 
-  const [messages, setMessages] = useState<AssistantMessage[]>(readStoredMessages);
+  const [messages, setMessages] = useState<AssistantMessage[]>(() =>
+    readStoredMessages(userId)
+  );
+  const sessionOwnerRef = useRef<string | null>(userId);
   const [inputText, setInputText] = useState('');
   const [attachedImage, setAttachedImage] = useState<AssistantImageInput | null>(null);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -388,11 +393,31 @@ export function TripAssistantDrawer({
     };
   }, [stopGenerating]);
 
-  // Persist conversation cleanly in sessionStorage once settled
+  // Immediately isolate & swap chat history whenever signed-in user changes or signs out
   useEffect(() => {
-    if (sending) return;
-    writeStoredMessages(messages);
-  }, [messages, sending]);
+    if (sessionOwnerRef.current === userId) return;
+    sessionOwnerRef.current = null;
+    speech.stop();
+    cancelRecording();
+    streamingMsgIdRef.current = null;
+    stopGenerating();
+    setSending(false);
+    setStreamingMsgId(null);
+    setStreamingHasText(false);
+    setInputText('');
+    setAttachedImage(null);
+    setComposerError(null);
+    setNotice(null);
+    setActiveVisionLens('default');
+    setMessages(readStoredMessages(userId));
+    sessionOwnerRef.current = userId;
+  }, [cancelRecording, speech, stopGenerating, userId]);
+
+  // Persist conversation strictly inside the current user's isolated session namespace
+  useEffect(() => {
+    if (sending || !userId || sessionOwnerRef.current !== userId) return;
+    writeStoredMessages(userId, messages);
+  }, [messages, sending, userId]);
 
   // Rotate calm thinking status while awaiting first streamed chunk
   useEffect(() => {
@@ -518,6 +543,7 @@ export function TripAssistantDrawer({
       setStreamingHasText(false);
 
       const tripContext = buildTripAiContext({
+        userId,
         activeTab,
         activeDayId,
         simulatedOsakaDay,
@@ -531,6 +557,8 @@ export function TripAssistantDrawer({
         journalEntries,
         pollVotes,
         liveWeather,
+        groupSplits,
+        groupCheckins,
       });
 
       let accumulated = '';
@@ -678,6 +706,8 @@ export function TripAssistantDrawer({
       dayNotes,
       expenses,
       fxRate,
+      groupCheckins,
+      groupSplits,
       includeUsj,
       inputText,
       journalEntries,
@@ -689,6 +719,7 @@ export function TripAssistantDrawer({
       responseMode,
       sending,
       simulatedOsakaDay,
+      userId,
     ]
   );
 
@@ -896,11 +927,7 @@ export function TripAssistantDrawer({
     setComposerError(null);
     setActiveVisionLens('default');
     clearAssistantIntent();
-    try {
-      window.sessionStorage.removeItem(CHAT_SESSION_KEY);
-    } catch {
-      // ignore
-    }
+    removeUserSessionKey(userId, 'assistant_chat');
     inputRef.current?.focus();
   };
 
@@ -1133,6 +1160,9 @@ export function TripAssistantDrawer({
                     </h3>
                     <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
                       Type, speak with your mic, listen to live Japanese speech, or drop a photo of a menu, train sign, or receipt.
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Private to your account · Chats are never shared with classmates.
                     </p>
                   </div>
 

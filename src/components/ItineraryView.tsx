@@ -23,6 +23,11 @@ import {
   type ToolkitSubTab,
 } from '../data/tripData';
 import { useTripStore } from '../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../lib/userStorage';
 import { downloadTripCalendarIcs } from '../lib/calendarExport';
 import { FreeDayPoll } from './itinerary/FreeDayPoll';
 import { DayNotesSection } from './itinerary/DayNotesSection';
@@ -59,17 +64,16 @@ const DAY_FILTERS: { id: DayFilterId; label: string }[] = [
   { id: 'free', label: 'Free Time' },
 ];
 
-const VISITED_SPOTS_STORAGE_KEY = 'w27_visited_spots_v1';
-
-function readVisitedSpots(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(VISITED_SPOTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, boolean>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
+function readVisitedSpotsForUser(
+  userId: string | null
+): Record<string, boolean> {
+  const raw = readUserJson<unknown>(userId, 'visited_spots', {});
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const clean: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'boolean') clean[k] = v;
   }
+  return clean;
 }
 
 function getDayCategoryLabel(dayType: ItineraryDay['dayType']): string {
@@ -132,6 +136,7 @@ function getSessionKindLabel(kind: OfficialSession['kind']): string | null {
 export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const {
+    user,
     dayNotes,
     pollVotes,
     fxRate,
@@ -140,6 +145,8 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
     openAssistant,
     openPresentationCoach,
   } = useTripStore();
+
+  const userId = user?.id ?? null;
 
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('day');
   const [dayFilter, setDayFilter] = useState<DayFilterId>('all');
@@ -155,7 +162,7 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
   const [pollExpandedElsewhere, setPollExpandedElsewhere] = useState(false);
   const [calendarDownloaded, setCalendarDownloaded] = useState(false);
   const [visitedSpots, setVisitedSpots] = useState<Record<string, boolean>>(() =>
-    readVisitedSpots()
+    readVisitedSpotsForUser(userId)
   );
 
   // Sync when deep-linked from Command Palette (⌘K)
@@ -168,16 +175,14 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
     }
   }, [activeDayId]);
 
+  // Re-hydrate per-user visited spots when account changes or vault sync completes
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        VISITED_SPOTS_STORAGE_KEY,
-        JSON.stringify(visitedSpots)
-      );
-    } catch {
-      // ignore storage errors
-    }
-  }, [visitedSpots]);
+    setVisitedSpots(readVisitedSpotsForUser(userId));
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (hydratedUid !== null && hydratedUid !== userId) return;
+      setVisitedSpots(readVisitedSpotsForUser(userId));
+    });
+  }, [userId]);
 
   const filteredDays = useMemo(
     () => ITINERARY_DAYS.filter((day) => matchesDayFilter(day, dayFilter)),
@@ -247,7 +252,12 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
 
   const toggleVisitedSpot = (dateIso: string, spotIdx: number) => {
     const key = `${dateIso}::${spotIdx}`;
-    setVisitedSpots((prev) => ({ ...prev, [key]: !prev[key] }));
+    const next: Record<string, boolean> = {
+      ...visitedSpots,
+      [key]: !visitedSpots[key],
+    };
+    setVisitedSpots(next);
+    writeUserJson(userId, 'visited_spots', next);
   };
 
   const visitedCountForDay = selectedDay.freeTimePlan.highlights.filter(
@@ -947,11 +957,14 @@ export function ItineraryView({ onNavigateTab }: ItineraryViewProps) {
                   </div>
                 </section>
 
-                <div className="xl:col-span-5 min-w-0">
+                <div className="xl:col-span-5 min-w-0 space-y-2">
                   <DayNotesSection
                     tripDayIso={selectedDay.dateIso}
                     dayShortLabel={selectedDay.shortDate}
                   />
+                  <p className="text-[11px] text-[var(--text-muted)] px-1">
+                    Private · Only you can see your notes.
+                  </p>
                 </div>
               </div>
             </motion.div>

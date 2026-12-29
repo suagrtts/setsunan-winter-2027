@@ -22,21 +22,20 @@ import {
 import { useTripStore } from '../lib/store';
 import { buildTripAiContext } from '../lib/tripAiContext';
 import { streamTripAssistant } from '../lib/tripAssistantApi';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../lib/userStorage';
 import { MessageContent } from './assistant/MessageContent';
 
 type ModalTab = 'recaps' | 'report';
 
-function countVisitedSpots(): number {
-  try {
-    const raw = window.localStorage.getItem('w27_visited_spots_v1');
-    if (!raw) return 0;
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) return parsed.length;
-    if (parsed && typeof parsed === 'object') {
-      return Object.values(parsed as Record<string, unknown>).filter(Boolean).length;
-    }
-  } catch {
-    // ignore
+function countVisitedSpots(userId: string | null): number {
+  const parsed = readUserJson<unknown>(userId, 'visited_spots', {});
+  if (Array.isArray(parsed)) return parsed.length;
+  if (parsed && typeof parsed === 'object') {
+    return Object.values(parsed as Record<string, unknown>).filter(Boolean).length;
   }
   return 0;
 }
@@ -128,8 +127,11 @@ export function ReflectionReportModal() {
     pollVotes,
     liveWeather,
     simulatedOsakaDay,
+    groupSplits,
+    groupCheckins,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const shouldReduceMotion = useReducedMotion();
 
   const [tab, setTab] = useState<ModalTab>('recaps');
@@ -148,9 +150,14 @@ export function ReflectionReportModal() {
   const [isSummarizingVoice, setIsSummarizingVoice] = useState(false);
   const voiceAbortRef = useRef<AbortController | null>(null);
 
-  // CIT-U Reflection Report state
-  const reportStorageKey = user ? `w27_reflection_report_${user.id}` : null;
-  const [reportMarkdown, setReportMarkdown] = useState('');
+  // CIT-U Reflection Report state (strictly user-scoped)
+  const [reportMarkdown, setReportMarkdown] = useState<string>(() => {
+    const saved = readUserJson<unknown>(userId, 'reflection_report', '');
+    return typeof saved === 'string' ? saved : '';
+  });
+  const [visitedCount, setVisitedCount] = useState<number>(() =>
+    countVisitedSpots(userId)
+  );
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
@@ -173,19 +180,38 @@ export function ReflectionReportModal() {
     setVoiceError(null);
   }, [existingEntry?.text, selectedDayIso]);
 
-  // Load saved report per user
+  // Load saved report & visited spots strictly per user, and re-hydrate on cloud vault sync
   useEffect(() => {
-    if (!reportStorageKey) {
+    setReportError(null);
+    if (!userId) {
       setReportMarkdown('');
+      setVisitedCount(0);
       return;
     }
-    try {
-      const saved = window.localStorage.getItem(reportStorageKey);
-      if (saved) setReportMarkdown(saved);
-    } catch {
-      // ignore
+    const saved = readUserJson<unknown>(userId, 'reflection_report', '');
+    setReportMarkdown(typeof saved === 'string' ? saved : '');
+    setVisitedCount(countVisitedSpots(userId));
+  }, [userId]);
+
+  useEffect(() => {
+    if (reportModalOpen) {
+      setVisitedCount(countVisitedSpots(userId));
     }
-  }, [reportStorageKey]);
+  }, [reportModalOpen, userId]);
+
+  useEffect(() => {
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setReportMarkdown('');
+        setVisitedCount(0);
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      const saved = readUserJson<unknown>(userId, 'reflection_report', '');
+      setReportMarkdown(typeof saved === 'string' ? saved : '');
+      setVisitedCount(countVisitedSpots(userId));
+    });
+  }, [userId]);
 
   // Esc key & cleanup on close
   useEffect(() => {
@@ -207,6 +233,7 @@ export function ReflectionReportModal() {
 
   const buildSnapshotContext = useCallback(() => {
     return buildTripAiContext({
+      userId,
       activeTab: 'overview',
       activeDayId: selectedDayIso,
       simulatedOsakaDay,
@@ -220,12 +247,16 @@ export function ReflectionReportModal() {
       journalEntries,
       pollVotes,
       liveWeather,
+      groupSplits,
+      groupCheckins,
     });
   }, [
     checklist,
     dayNotes,
     expenses,
     fxRate,
+    groupCheckins,
+    groupSplits,
     includeUsj,
     journalEntries,
     liveWeather,
@@ -234,6 +265,7 @@ export function ReflectionReportModal() {
     profile,
     selectedDayIso,
     simulatedOsakaDay,
+    userId,
   ]);
 
   const submitVoiceRecap = useCallback(
@@ -389,13 +421,7 @@ export function ReflectionReportModal() {
       const finalReport = (res.reply || streamed).trim();
       if (finalReport) {
         setReportMarkdown(finalReport);
-        if (reportStorageKey) {
-          try {
-            window.localStorage.setItem(reportStorageKey, finalReport);
-          } catch {
-            // ignore
-          }
-        }
+        writeUserJson(userId, 'reflection_report', finalReport);
       }
     } finally {
       setIsGeneratingReport(false);
@@ -426,7 +452,6 @@ export function ReflectionReportModal() {
     URL.revokeObjectURL(url);
   };
 
-  const visitedCount = reportModalOpen ? countVisitedSpots() : 0;
   const savedDateSet = useMemo(
     () => new Set(journalEntries.map((e) => e.dateIso)),
     [journalEntries]

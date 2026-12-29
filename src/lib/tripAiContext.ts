@@ -22,8 +22,10 @@ import type {
 import type { LiveWeatherData } from './liveData';
 import { getAmbientContext } from './ambientContext';
 import { computeGroupSettleUp } from './settleUp';
+import { readUserJson } from './userStorage';
 
 export interface TripAiContextSnapshot {
+  userId?: string | null;
   activeTab: AppTab;
   activeDayId: string | null;
   simulatedOsakaDay?: string | null;
@@ -40,6 +42,8 @@ export interface TripAiContextSnapshot {
   pollVotes: PollVoteItem[];
   liveWeather: LiveWeatherData | null;
 }
+
+export type TripAiContextParams = TripAiContextSnapshot;
 
 function getOsakaNowString(): string {
   try {
@@ -60,6 +64,7 @@ function getOsakaNowString(): string {
 
 export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
   const {
+    userId = null,
     activeTab,
     activeDayId,
     simulatedOsakaDay,
@@ -206,13 +211,11 @@ export function buildTripAiContext(snapshot: TripAiContextSnapshot): string {
 
   let visitedSpotsCount = 0;
   try {
-    const rawVisited = window.localStorage.getItem('w27_visited_spots_v1');
-    if (rawVisited) {
-      const parsed = JSON.parse(rawVisited) as unknown;
-      if (Array.isArray(parsed)) visitedSpotsCount = parsed.length;
-      else if (parsed && typeof parsed === 'object') {
-        visitedSpotsCount = Object.values(parsed as Record<string, unknown>).filter(Boolean).length;
-      }
+    const visited = readUserJson<unknown>(userId, 'visited_spots', {});
+    if (Array.isArray(visited)) {
+      visitedSpotsCount = visited.length;
+    } else if (visited && typeof visited === 'object') {
+      visitedSpotsCount = Object.values(visited as Record<string, unknown>).filter(Boolean).length;
     }
   } catch {
     // ignore

@@ -37,26 +37,18 @@ export const supabase: SupabaseClient<Database> | null = isSupabaseConfigured
     })
   : null;
 
-const GUEST_VOTER_STORAGE_KEY = 'w27_guest_voter_id';
+let ephemeralGuestVoterId: string | null = null;
 
 /**
- * Returns a stable local fallback voter ID when offline/unconfigured.
- * Live Supabase w27_cohort_votes writes require an authenticated user (voter_id = user.id).
+ * Returns an in-memory fallback voter ID when offline/unconfigured without writing
+ * any global key to localStorage. Live Supabase w27_cohort_votes writes always use user.id.
  */
 export function getOrCreateGuestVoterId(): string {
-  try {
-    const existing = window.localStorage.getItem(GUEST_VOTER_STORAGE_KEY);
-    if (existing && existing.startsWith('guest_') && existing.length >= 14) {
-      return existing;
-    }
-    const randomPart =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID().replace(/-/g, '')
-        : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-    const nextId = `guest_${randomPart}`;
-    window.localStorage.setItem(GUEST_VOTER_STORAGE_KEY, nextId);
-    return nextId;
-  } catch {
-    return `guest_${Date.now().toString(36)}fallback`;
-  }
+  if (ephemeralGuestVoterId) return ephemeralGuestVoterId;
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+  ephemeralGuestVoterId = `guest_${randomPart}`;
+  return ephemeralGuestVoterId;
 }

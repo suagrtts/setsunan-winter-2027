@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Camera,
@@ -7,6 +7,11 @@ import {
   X,
 } from 'lucide-react';
 import { useTripStore } from '../../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../../lib/userStorage';
 
 type DeckId = 'airport' | 'campus';
 
@@ -20,7 +25,15 @@ interface CheckpointStep {
   aiContext: string;
 }
 
-const CHECKPOINT_STORAGE_KEY = 'w27_checkpoint_step_v1';
+interface CheckpointProgressState {
+  deck: DeckId;
+  stepIndex: number;
+}
+
+const DEFAULT_CHECKPOINT_STATE: CheckpointProgressState = {
+  deck: 'airport',
+  stepIndex: 0,
+};
 
 const DECKS: Record<DeckId, { label: string; steps: CheckpointStep[] }> = {
   airport: {
@@ -117,38 +130,68 @@ const DECKS: Record<DeckId, { label: string; steps: CheckpointStep[] }> = {
   },
 };
 
-function loadSavedCheckpoint(): { deck: DeckId; stepIndex: number } {
-  try {
-    const raw = window.localStorage.getItem(CHECKPOINT_STORAGE_KEY);
-    if (!raw) return { deck: 'airport', stepIndex: 0 };
-    const parsed = JSON.parse(raw) as { deck?: string; stepIndex?: number };
-    const deck: DeckId = parsed.deck === 'campus' ? 'campus' : 'airport';
-    const maxIdx = DECKS[deck].steps.length - 1;
-    const stepIndex =
-      typeof parsed.stepIndex === 'number' && parsed.stepIndex >= 0
-        ? Math.min(parsed.stepIndex, maxIdx)
-        : 0;
-    return { deck, stepIndex };
-  } catch {
-    return { deck: 'airport', stepIndex: 0 };
+function loadSavedCheckpointForUser(
+  userId: string | null
+): CheckpointProgressState {
+  const parsed = readUserJson<Record<string, unknown>>(
+    userId,
+    'signage_checkpoints',
+    {}
+  );
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return DEFAULT_CHECKPOINT_STATE;
   }
+  const deck: DeckId = parsed.deck === 'campus' ? 'campus' : 'airport';
+  const maxIdx = DECKS[deck].steps.length - 1;
+  const stepIndex =
+    typeof parsed.stepIndex === 'number' && parsed.stepIndex >= 0
+      ? Math.min(Math.floor(parsed.stepIndex), maxIdx)
+      : 0;
+  return { deck, stepIndex };
 }
 
 export function SignageCheckpointDeck() {
   const prefersReducedMotion = useReducedMotion();
-  const { checkpointDeckOpen, closeCheckpointDeck, openAssistant } = useTripStore();
+  const { user, checkpointDeckOpen, closeCheckpointDeck, openAssistant } =
+    useTripStore();
 
-  const [state, setState] = useState<{ deck: DeckId; stepIndex: number }>(() =>
-    loadSavedCheckpoint()
+  const userId = user?.id ?? null;
+
+  const [state, setState] = useState<CheckpointProgressState>(() =>
+    loadSavedCheckpointForUser(userId)
   );
+  const stateRef = useRef<CheckpointProgressState>(state);
+  stateRef.current = state;
 
+  // Re-hydrate checkpoint progress when account changes or vault sync completes
   useEffect(() => {
-    try {
-      window.localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // ignore storage errors
-    }
-  }, [state]);
+    const next = loadSavedCheckpointForUser(userId);
+    stateRef.current = next;
+    setState(next);
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (hydratedUid !== null && hydratedUid !== userId) return;
+      const hydrated = loadSavedCheckpointForUser(userId);
+      stateRef.current = hydrated;
+      setState(hydrated);
+    });
+  }, [userId]);
+
+  const updateCheckpointState = useCallback(
+    (
+      nextOrUpdater:
+        | CheckpointProgressState
+        | ((prev: CheckpointProgressState) => CheckpointProgressState)
+    ) => {
+      const prev = stateRef.current;
+      const next =
+        typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      if (next.deck === prev.deck && next.stepIndex === prev.stepIndex) return;
+      stateRef.current = next;
+      setState(next);
+      writeUserJson(userId, 'signage_checkpoints', next);
+    },
+    [userId]
+  );
 
   useEffect(() => {
     if (!checkpointDeckOpen) return;
@@ -156,26 +199,28 @@ export function SignageCheckpointDeck() {
       if (e.key === 'Escape') {
         closeCheckpointDeck();
       } else if (e.key === 'ArrowRight') {
-        setState((prev) => {
+        updateCheckpointState((prev) => {
           const max = DECKS[prev.deck].steps.length - 1;
-          return prev.stepIndex < max ? { ...prev, stepIndex: prev.stepIndex + 1 } : prev;
+          return prev.stepIndex < max
+            ? { ...prev, stepIndex: prev.stepIndex + 1 }
+            : prev;
         });
       } else if (e.key === 'ArrowLeft') {
-        setState((prev) =>
+        updateCheckpointState((prev) =>
           prev.stepIndex > 0 ? { ...prev, stepIndex: prev.stepIndex - 1 } : prev
         );
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [checkpointDeckOpen, closeCheckpointDeck]);
+  }, [checkpointDeckOpen, closeCheckpointDeck, updateCheckpointState]);
 
   const activeDeck = DECKS[state.deck];
   const step = activeDeck.steps[state.stepIndex] ?? activeDeck.steps[0];
   const totalSteps = activeDeck.steps.length;
 
   const handleSelectDeck = (deck: DeckId) => {
-    setState({ deck, stepIndex: 0 });
+    updateCheckpointState({ deck, stepIndex: 0 });
   };
 
   const handleSnapSign = () => {
@@ -351,7 +396,9 @@ export function SignageCheckpointDeck() {
                       type="button"
                       aria-label={`Go to step ${idx + 1}: ${s.lookForEn}`}
                       aria-current={isCurrent ? 'step' : undefined}
-                      onClick={() => setState((prev) => ({ ...prev, stepIndex: idx }))}
+                      onClick={() =>
+                        updateCheckpointState((prev) => ({ ...prev, stepIndex: idx }))
+                      }
                       className="min-h-[44px] min-w-[44px] flex-1 inline-flex items-center justify-center cursor-pointer group"
                     >
                       <span
@@ -373,7 +420,7 @@ export function SignageCheckpointDeck() {
                   type="button"
                   disabled={state.stepIndex === 0}
                   onClick={() =>
-                    setState((prev) => ({
+                    updateCheckpointState((prev) => ({
                       ...prev,
                       stepIndex: Math.max(0, prev.stepIndex - 1),
                     }))
@@ -392,7 +439,7 @@ export function SignageCheckpointDeck() {
                   <button
                     type="button"
                     onClick={() =>
-                      setState((prev) => ({
+                      updateCheckpointState((prev) => ({
                         ...prev,
                         stepIndex: Math.min(totalSteps - 1, prev.stepIndex + 1),
                       }))

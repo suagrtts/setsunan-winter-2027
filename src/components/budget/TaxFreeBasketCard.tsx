@@ -8,10 +8,19 @@ import {
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
-import type { ExpenseItem, NewExpenseInput, NewPackingInput } from '../../lib/store';
+import {
+  useTripStore,
+  type ExpenseItem,
+  type NewExpenseInput,
+  type NewPackingInput,
+} from '../../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../../lib/userStorage';
 import { formatJpy, formatPhp } from './CurrencyConverterCard';
 
-const TAX_FREE_STORAGE_KEY = 'w27_tax_free_basket_v1';
 const TAX_FREE_THRESHOLD_JPY = 5500;
 
 export type TaxFreeItemKind = 'general' | 'consumable';
@@ -31,26 +40,19 @@ interface FinishConfirmation {
   addedWeightG: number;
 }
 
-function readStoredBasket(): TaxFreeBasketItem[] {
-  try {
-    const raw = window.localStorage.getItem(TAX_FREE_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TaxFreeBasketItem =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as TaxFreeBasketItem).id === 'string' &&
-        typeof (item as TaxFreeBasketItem).name === 'string' &&
-        typeof (item as TaxFreeBasketItem).priceJpy === 'number' &&
-        ((item as TaxFreeBasketItem).kind === 'general' ||
-          (item as TaxFreeBasketItem).kind === 'consumable') &&
-        typeof (item as TaxFreeBasketItem).weightG === 'number'
-    );
-  } catch {
-    return [];
-  }
+function sanitizeBasket(raw: unknown): TaxFreeBasketItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is TaxFreeBasketItem =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof (item as TaxFreeBasketItem).id === 'string' &&
+      typeof (item as TaxFreeBasketItem).name === 'string' &&
+      typeof (item as TaxFreeBasketItem).priceJpy === 'number' &&
+      ((item as TaxFreeBasketItem).kind === 'general' ||
+        (item as TaxFreeBasketItem).kind === 'consumable') &&
+      typeof (item as TaxFreeBasketItem).weightG === 'number'
+  );
 }
 
 function formatWeightKg(grams: number): string {
@@ -74,12 +76,17 @@ export function TaxFreeBasketCard({
   onLogExpense,
   onAddPackingItem,
 }: TaxFreeBasketCardProps) {
-  const [items, setItems] = useState<TaxFreeBasketItem[]>(readStoredBasket);
+  const { user } = useTripStore();
+  const userId = user?.id ?? null;
+
+  const [items, setItems] = useState<TaxFreeBasketItem[]>(() =>
+    sanitizeBasket(readUserJson(userId, 'tax_free_basket', []))
+  );
   const [expanded, setExpanded] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && window.location.hash === '#tax-free-basket') {
       return true;
     }
-    return readStoredBasket().length > 0;
+    return sanitizeBasket(readUserJson(userId, 'tax_free_basket', [])).length > 0;
   });
 
   // Form inputs
@@ -95,13 +102,30 @@ export function TaxFreeBasketCard({
     useState<ExpenseItem['paymentMethod']>('Card');
   const [confirmation, setConfirmation] = useState<FinishConfirmation | null>(null);
 
+  // Re-hydrate user-scoped basket on account switch or cloud vault sync
   useEffect(() => {
-    try {
-      window.localStorage.setItem(TAX_FREE_STORAGE_KEY, JSON.stringify(items));
-    } catch {
-      // ignore storage errors
+    setConfirmation(null);
+    setFormError(null);
+    if (!userId) {
+      setItems([]);
+      return;
     }
-  }, [items]);
+    const loaded = sanitizeBasket(readUserJson(userId, 'tax_free_basket', []));
+    setItems(loaded);
+    if (loaded.length > 0) setExpanded(true);
+  }, [userId]);
+
+  useEffect(() => {
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setItems([]);
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      const loaded = sanitizeBasket(readUserJson(userId, 'tax_free_basket', []));
+      setItems(loaded);
+    });
+  }, [userId]);
 
   // Expand cleanly when jumped to via Command Palette or hash link
   useEffect(() => {
@@ -176,7 +200,9 @@ export function TaxFreeBasketCard({
       weightG,
     };
 
-    setItems((prev) => [...prev, nextItem]);
+    const nextItems = [...items, nextItem];
+    setItems(nextItems);
+    writeUserJson(userId, 'tax_free_basket', nextItems);
     setItemName('');
     setPriceStr('');
     setWeightStr('150');
@@ -185,7 +211,9 @@ export function TaxFreeBasketCard({
   };
 
   const handleRemoveItem = (id: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
+    const nextItems = items.filter((item) => item.id !== id);
+    setItems(nextItems);
+    writeUserJson(userId, 'tax_free_basket', nextItems);
   };
 
   const handleFinishHaul = () => {
@@ -241,6 +269,7 @@ export function TaxFreeBasketCard({
       addedWeightG,
     });
     setItems([]);
+    writeUserJson(userId, 'tax_free_basket', []);
   };
 
   return (

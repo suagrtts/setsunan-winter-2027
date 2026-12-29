@@ -20,6 +20,11 @@ import {
   useTripStore,
   type ExpenseItem,
 } from '../lib/store';
+import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../lib/userStorage';
 import { BillSplitterCard } from './budget/BillSplitterCard';
 import { GroupSettleUpCard } from './budget/GroupSettleUpCard';
 import {
@@ -37,8 +42,6 @@ import {
 } from './budget/BudgetBreakdownSection';
 import { TaxFreeBasketCard } from './budget/TaxFreeBasketCard';
 
-const OVERRIDES_KEY = 'kansai27_budget_overrides';
-const ICOCA_BALANCE_KEY = 'w27_icoca_balance_v1';
 const CAMPUS_ROUNDTRIP_JPY = 1060;
 
 type BudgetSummaryMode = 'all' | 'pocket';
@@ -51,12 +54,17 @@ function isOnGroundCategory(cat: BudgetCategory): boolean {
   );
 }
 
-function readIcocaBalance(): string {
-  try {
-    return window.localStorage.getItem(ICOCA_BALANCE_KEY) ?? '';
-  } catch {
-    return '';
+function sanitizeOverrides(raw: unknown): Record<string, BaselineOverride> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw as Record<string, BaselineOverride>;
+}
+
+function sanitizeIcocaBalance(raw: unknown): string {
+  if (typeof raw === 'string') return raw.replace(/[^0-9]/g, '');
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return String(Math.round(raw));
   }
+  return '';
 }
 
 const PAYMENT_METHODS: ExpenseItem['paymentMethod'][] = [
@@ -91,16 +99,6 @@ const QUICK_EXPENSE_TEMPLATES: Array<{
     paymentMethod: 'ICOCA',
   },
 ];
-
-function readOverrides(): Record<string, BaselineOverride> {
-  try {
-    const raw = window.localStorage.getItem(OVERRIDES_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, BaselineOverride>;
-  } catch {
-    return {};
-  }
-}
 
 function csvCell(value: string | number): string {
   const str = String(value ?? '');
@@ -150,6 +148,7 @@ function downloadExpensesCsv(expenses: ExpenseItem[]): void {
 
 export function BudgetView() {
   const {
+    user,
     expenses,
     fxRate,
     setFxRate,
@@ -166,11 +165,16 @@ export function BudgetView() {
     openAssistant,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const prefersReduced = useReducedMotion();
 
-  const [overrides, setOverrides] = useState<Record<string, BaselineOverride>>(readOverrides);
+  const [overrides, setOverrides] = useState<Record<string, BaselineOverride>>(() =>
+    sanitizeOverrides(readUserJson(userId, 'budget_overrides', {}))
+  );
   const [summaryMode, setSummaryMode] = useState<BudgetSummaryMode>('all');
-  const [icocaBalanceStr, setIcocaBalanceStr] = useState<string>(readIcocaBalance);
+  const [icocaBalanceStr, setIcocaBalanceStr] = useState<string>(() =>
+    sanitizeIcocaBalance(readUserJson(userId, 'icoca_balance', ''))
+  );
   const [strategyOpen, setStrategyOpen] = useState(false);
 
   // Expense form state
@@ -189,21 +193,29 @@ export function BudgetView() {
   const loggerFormRef = useRef<HTMLFormElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Re-hydrate user-scoped personal budget settings on user switch or cloud vault sync
   useEffect(() => {
-    try {
-      window.localStorage.setItem(OVERRIDES_KEY, JSON.stringify(overrides));
-    } catch {
-      // ignore storage errors
+    if (!userId) {
+      setOverrides({});
+      setIcocaBalanceStr('');
+      return;
     }
-  }, [overrides]);
+    setOverrides(sanitizeOverrides(readUserJson(userId, 'budget_overrides', {})));
+    setIcocaBalanceStr(sanitizeIcocaBalance(readUserJson(userId, 'icoca_balance', '')));
+  }, [userId]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(ICOCA_BALANCE_KEY, icocaBalanceStr);
-    } catch {
-      // ignore storage errors
-    }
-  }, [icocaBalanceStr]);
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setOverrides({});
+        setIcocaBalanceStr('');
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      setOverrides(sanitizeOverrides(readUserJson(userId, 'budget_overrides', {})));
+      setIcocaBalanceStr(sanitizeIcocaBalance(readUserJson(userId, 'icoca_balance', '')));
+    });
+  }, [userId]);
 
   const plannedTotals = useMemo(() => {
     const active = BUDGET_BASELINE_ITEMS.filter((item) => !item.isOptionalUsj || includeUsj);
@@ -349,10 +361,23 @@ export function BudgetView() {
       : 0;
 
   const handleSaveOverride = (id: string, nativeCurrency: 'JPY' | 'PHP', value: number) => {
-    setOverrides((prev) => ({
-      ...prev,
+    const next: Record<string, BaselineOverride> = {
+      ...overrides,
       [id]: nativeCurrency === 'JPY' ? { amountJpy: value } : { amountPhp: value },
-    }));
+    };
+    setOverrides(next);
+    writeUserJson(userId, 'budget_overrides', next);
+  };
+
+  const handleResetOverrides = () => {
+    setOverrides({});
+    writeUserJson(userId, 'budget_overrides', {});
+  };
+
+  const handleChangeIcocaBalance = (rawValue: string) => {
+    const cleaned = rawValue.replace(/[^0-9]/g, '');
+    setIcocaBalanceStr(cleaned);
+    writeUserJson(userId, 'icoca_balance', cleaned);
   };
 
   const handlePrefillExpense = (amountJpy: number) => {
@@ -647,9 +672,7 @@ export function BudgetView() {
                       type="text"
                       inputMode="numeric"
                       value={icocaBalanceStr}
-                      onChange={(e) =>
-                        setIcocaBalanceStr(e.target.value.replace(/[^0-9]/g, ''))
-                      }
+                      onChange={(e) => handleChangeIcocaBalance(e.target.value)}
                       placeholder="e.g., 3000"
                       className="input-field !pl-7 font-mono-data tabular-nums"
                     />
@@ -794,6 +817,9 @@ export function BudgetView() {
             </h2>
             <p className="text-sm text-[var(--text-secondary)] mt-0.5">
               Add trip fees or Osaka purchases in Yen or Pesos.
+            </p>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Private · Only you
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1175,7 +1201,7 @@ export function BudgetView() {
         onToggleUsj={setIncludeUsj}
         overrides={overrides}
         onSaveOverride={handleSaveOverride}
-        onResetOverrides={() => setOverrides({})}
+        onResetOverrides={handleResetOverrides}
         expenses={expenses}
       />
 

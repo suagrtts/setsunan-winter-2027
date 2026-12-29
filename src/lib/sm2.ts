@@ -1,7 +1,5 @@
 import type { PhraseEntry } from '../data/tripData';
-
-export const SM2_CARDS_STORAGE_KEY = 'w27_sm2_cards_v1';
-export const STUDY_STREAK_STORAGE_KEY = 'w27_study_streak_v1';
+import { readUserJson, removeUserKey, writeUserJson } from './userStorage';
 
 export type Sm2Grade = 'again' | 'good' | 'easy';
 
@@ -127,48 +125,45 @@ function getYesterdayKey(now: Date = new Date()): string {
   return getLocalDateKey(prev);
 }
 
-export function readSm2Store(): Sm2CardStore {
-  try {
-    const raw = window.localStorage.getItem(SM2_CARDS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Sm2CardStore = {};
-    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!val || typeof val !== 'object') continue;
-      const v = val as Partial<Sm2CardState>;
-      if (
-        typeof v.easeFactor === 'number' &&
-        typeof v.intervalDays === 'number' &&
-        typeof v.repetitions === 'number' &&
-        typeof v.dueAt === 'string' &&
-        typeof v.lastReviewedAt === 'string'
-      ) {
-        out[key] = {
-          cardId: typeof v.cardId === 'string' ? v.cardId : key,
-          easeFactor: v.easeFactor,
-          intervalDays: v.intervalDays,
-          repetitions: v.repetitions,
-          dueAt: v.dueAt,
-          lastReviewedAt: v.lastReviewedAt,
-        };
-      }
+export function loadSm2Store(userId: string | null): Sm2CardStore {
+  const parsed = readUserJson<unknown>(userId, 'sm2_cards', {});
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const out: Sm2CardStore = {};
+  for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const v = val as Partial<Sm2CardState>;
+    if (
+      typeof v.easeFactor === 'number' &&
+      typeof v.intervalDays === 'number' &&
+      typeof v.repetitions === 'number' &&
+      typeof v.dueAt === 'string' &&
+      typeof v.lastReviewedAt === 'string'
+    ) {
+      out[key] = {
+        cardId: typeof v.cardId === 'string' ? v.cardId : key,
+        easeFactor: v.easeFactor,
+        intervalDays: v.intervalDays,
+        repetitions: v.repetitions,
+        dueAt: v.dueAt,
+        lastReviewedAt: v.lastReviewedAt,
+      };
     }
-    return out;
-  } catch {
-    return {};
   }
+  return out;
 }
 
-export function writeSm2Store(store: Sm2CardStore): void {
-  try {
-    window.localStorage.setItem(SM2_CARDS_STORAGE_KEY, JSON.stringify(store));
-  } catch {
-    // ignore storage errors
-  }
+export function saveSm2Store(userId: string | null, store: Sm2CardStore): void {
+  writeUserJson(userId, 'sm2_cards', store);
 }
 
-export function readStudyStreak(now: Date = new Date()): StudyStreakState {
+export function resetSm2Store(userId: string | null): void {
+  removeUserKey(userId, 'sm2_cards');
+}
+
+export function loadStudyStreak(
+  userId: string | null,
+  now: Date = new Date()
+): StudyStreakState {
   const today = getLocalDateKey(now);
   const yesterday = getYesterdayKey(now);
   const fallback: StudyStreakState = {
@@ -177,33 +172,34 @@ export function readStudyStreak(now: Date = new Date()): StudyStreakState {
     reviewedToday: 0,
     reviewedTodayDate: today,
   };
-  try {
-    const raw = window.localStorage.getItem(STUDY_STREAK_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<StudyStreakState>;
-    const lastDate =
-      typeof parsed.lastStudyDate === 'string' ? parsed.lastStudyDate : null;
-    const rawStreak =
-      typeof parsed.streakDays === 'number' && Number.isFinite(parsed.streakDays)
-        ? Math.max(0, Math.round(parsed.streakDays))
-        : 0;
-    const isStreakStillAlive = lastDate === today || lastDate === yesterday;
-    const reviewedToday =
-      parsed.reviewedTodayDate === today && typeof parsed.reviewedToday === 'number'
-        ? Math.max(0, Math.round(parsed.reviewedToday))
-        : 0;
-    return {
-      streakDays: isStreakStillAlive ? rawStreak : 0,
-      lastStudyDate: lastDate,
-      reviewedToday,
-      reviewedTodayDate: today,
-    };
-  } catch {
-    return fallback;
-  }
+  const parsed = readUserJson<Partial<StudyStreakState> | null>(
+    userId,
+    'study_streak',
+    null
+  );
+  if (!parsed || typeof parsed !== 'object') return fallback;
+
+  const lastDate =
+    typeof parsed.lastStudyDate === 'string' ? parsed.lastStudyDate : null;
+  const rawStreak =
+    typeof parsed.streakDays === 'number' && Number.isFinite(parsed.streakDays)
+      ? Math.max(0, Math.round(parsed.streakDays))
+      : 0;
+  const isStreakStillAlive = lastDate === today || lastDate === yesterday;
+  const reviewedToday =
+    parsed.reviewedTodayDate === today && typeof parsed.reviewedToday === 'number'
+      ? Math.max(0, Math.round(parsed.reviewedToday))
+      : 0;
+  return {
+    streakDays: isStreakStillAlive ? rawStreak : 0,
+    lastStudyDate: lastDate,
+    reviewedToday,
+    reviewedTodayDate: today,
+  };
 }
 
-export function recordStudyReview(
+export function recordCardReview(
+  userId: string | null,
   prev: StudyStreakState,
   now: Date = new Date()
 ): StudyStreakState {
@@ -229,13 +225,37 @@ export function recordStudyReview(
     reviewedTodayDate: today,
   };
 
-  try {
-    window.localStorage.setItem(STUDY_STREAK_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
-
+  writeUserJson(userId, 'study_streak', next);
   return next;
+}
+
+/**
+ * Backwards-compatible aliases (defaulting safely to null = isolated empty state).
+ */
+export function readSm2Store(userId: string | null = null): Sm2CardStore {
+  return loadSm2Store(userId);
+}
+
+export function writeSm2Store(
+  userId: string | null,
+  store: Sm2CardStore
+): void {
+  saveSm2Store(userId, store);
+}
+
+export function readStudyStreak(
+  userId: string | null = null,
+  now: Date = new Date()
+): StudyStreakState {
+  return loadStudyStreak(userId, now);
+}
+
+export function recordStudyReview(
+  userId: string | null,
+  prev: StudyStreakState,
+  now: Date = new Date()
+): StudyStreakState {
+  return recordCardReview(userId, prev, now);
 }
 
 /**

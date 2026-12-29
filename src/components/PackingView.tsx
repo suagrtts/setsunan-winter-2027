@@ -18,6 +18,11 @@ import {
 import { PACKING_WARNINGS, PROGRAM_INFO } from '../data/tripData';
 import { useTripStore, type PackingItem } from '../lib/store';
 import {
+  readUserJson,
+  subscribeVaultHydrated,
+  writeUserJson,
+} from '../lib/userStorage';
+import {
   isReturnHaulItem,
   LuggageWeightCard,
   type FlightDirectionMode,
@@ -42,8 +47,6 @@ const PACKING_CATEGORY_LABELS: Record<PackingCategory, string> = {
 };
 
 const QUICK_WEIGHTS_G = [100, 250, 500, 1000];
-
-const DAYPACK_STORAGE_KEY = 'w27_field_trip_daypack_v1';
 
 interface DaypackEssential {
   id: string;
@@ -91,14 +94,13 @@ const BAG_FILTER_OPTIONS: Array<{ key: 'all' | PackingItem['bag']; label: string
   { key: 'worn', label: 'Wearing' },
 ];
 
-function readDaypackChecked(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(DAYPACK_STORAGE_KEY);
-    if (!raw) return {};
-    return JSON.parse(raw) as Record<string, boolean>;
-  } catch {
-    return {};
+function sanitizeDaypackChecked(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v === true) out[k] = true;
   }
+  return out;
 }
 
 function formatItemWeight(grams: number): string {
@@ -126,6 +128,7 @@ function ReminderIcon({ id }: { id: string }) {
 
 export function PackingView() {
   const {
+    user,
     packingItems,
     togglePackingItem,
     togglePackingEssential,
@@ -135,6 +138,7 @@ export function PackingView() {
     syncStatus,
   } = useTripStore();
 
+  const userId = user?.id ?? null;
   const prefersReduced = useReducedMotion();
 
   const [weightMode, setWeightMode] = useState<'packed' | 'all'>('packed');
@@ -149,22 +153,42 @@ export function PackingView() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [daypackOpen, setDaypackOpen] = useState(false);
-  const [daypackChecked, setDaypackChecked] =
-    useState<Record<string, boolean>>(readDaypackChecked);
+  const [daypackChecked, setDaypackChecked] = useState<Record<string, boolean>>(() =>
+    sanitizeDaypackChecked(readUserJson(userId, 'daypack', {}))
+  );
   const [addFormOpen, setAddFormOpen] = useState(false);
 
+  // Re-hydrate user-scoped daypack checklist on account switch or cloud vault sync
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DAYPACK_STORAGE_KEY, JSON.stringify(daypackChecked));
-    } catch {
-      // ignore storage errors
+    if (!userId) {
+      setDaypackChecked({});
+      return;
     }
-  }, [daypackChecked]);
+    setDaypackChecked(sanitizeDaypackChecked(readUserJson(userId, 'daypack', {})));
+  }, [userId]);
+
+  useEffect(() => {
+    return subscribeVaultHydrated((hydratedUid) => {
+      if (!userId) {
+        setDaypackChecked({});
+        return;
+      }
+      if (hydratedUid && hydratedUid !== userId) return;
+      setDaypackChecked(sanitizeDaypackChecked(readUserJson(userId, 'daypack', {})));
+    });
+  }, [userId]);
 
   const daypackDoneCount = DAYPACK_ESSENTIALS.filter((d) => daypackChecked[d.id]).length;
 
   const toggleDaypackItem = (id: string) => {
-    setDaypackChecked((prev) => ({ ...prev, [id]: !prev[id] }));
+    const next = { ...daypackChecked, [id]: !daypackChecked[id] };
+    setDaypackChecked(next);
+    writeUserJson(userId, 'daypack', next);
+  };
+
+  const clearDaypackChecked = () => {
+    setDaypackChecked({});
+    writeUserJson(userId, 'daypack', {});
   };
 
   // Quick-add custom item state
@@ -234,6 +258,9 @@ export function PackingView() {
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             {PROGRAM_INFO.climateNote}
+          </p>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            Private · Only you
           </p>
         </div>
 
@@ -408,7 +435,7 @@ export function PackingView() {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setDaypackChecked({})}
+                  onClick={clearDaypackChecked}
                   className="btn-ghost !text-xs !px-3"
                 >
                   <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.9} />
